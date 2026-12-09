@@ -37,10 +37,11 @@ public sealed class CoursesController(
 
         if (!string.IsNullOrWhiteSpace(category))
         {
-            var categorySearch = category.Trim().ToLower();
+            var categorySearch = CategoryNameNormalizer.Normalize(category);
+            var categorySlug = CategoryNameNormalizer.Slugify(category);
             query = query.Where(course => course.Categories.Any(courseCategory =>
-                courseCategory.Name.ToLower() == categorySearch
-                || courseCategory.Slug.ToLower() == categorySearch));
+                courseCategory.NormalizedName == categorySearch
+                || courseCategory.Slug == categorySlug));
         }
 
         var totalCount = await query.CountAsync(ct);
@@ -112,6 +113,83 @@ public sealed class CoursesController(
 
         return StatusCode(StatusCodes.Status201Created,
             ApiResponse<CourseDto>.Succeeded(CourseDto.From(course)));
+    }
+
+    [HttpPut("{courseId:guid}")]
+    [Authorize(Policy = PolicyNames.CanEditCourseContent)]
+    public async Task<ActionResult<ApiResponse<CourseDto>>> Edit(
+        Guid courseId, [FromBody] UpdateCourseRequest request, CancellationToken ct)
+    {
+        var course = await dbContext.Courses
+            .Include(existing => existing.Categories)
+            .FirstOrDefaultAsync(existing => existing.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse<CourseDto>.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+
+        var categoryIds = (request.CategoryIds ?? []).Distinct().ToArray();
+        var categories = await dbContext.Categories
+            .Where(category => ((IEnumerable<int>)categoryIds).Contains(category.Id))
+            .ToListAsync(ct);
+        if (categories.Count != categoryIds.Length)
+            return BadRequest(ApiResponse<CourseDto>.Failed(
+                "One or more categories were not found.", "CATEGORY_NOT_FOUND"));
+
+        course.Title = request.Title;
+        course.Description = request.Description;
+        course.Categories.Clear();
+        foreach (var category in categories)
+            course.Categories.Add(category);
+
+        await dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse<CourseDto>.Succeeded(CourseDto.From(course)));
+    }
+
+    [HttpDelete("{courseId:guid}")]
+    [Authorize(Policy = PolicyNames.CanDeleteCourseContent)]
+    public async Task<ActionResult<ApiResponse>> Delete(Guid courseId, CancellationToken ct)
+    {
+        var course = await dbContext.Courses
+            .FirstOrDefaultAsync(existing => existing.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+
+        // Keep withdrawn enrollment history intact; the database also restricts deleting
+        // any course that still has enrollment records.
+        if (await dbContext.Enrollments.AnyAsync(enrollment => enrollment.CourseId == courseId, ct))
+            return Conflict(ApiResponse.Failed(
+                "The course cannot be deleted while enrollment records exist.", "COURSE_HAS_ENROLLMENTS"));
+
+        dbContext.Courses.Remove(course);
+        await dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse.Succeeded("The course was deleted."));
+    }
+
+    [HttpPost("{courseId:guid}/publish")]
+    [Authorize(Policy = PolicyNames.CanPublishCourseContent)]
+    public async Task<ActionResult<ApiResponse<CourseDto>>> Publish(Guid courseId, CancellationToken ct)
+    {
+        var course = await dbContext.Courses
+            .FirstOrDefaultAsync(existing => existing.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse<CourseDto>.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+
+        course.Status = CourseStatus.Published;
+        await dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse<CourseDto>.Succeeded(CourseDto.From(course)));
+    }
+
+    [HttpPost("{courseId:guid}/unpublish")]
+    [Authorize(Policy = PolicyNames.CanUnpublishCourseContent)]
+    public async Task<ActionResult<ApiResponse<CourseDto>>> Unpublish(Guid courseId, CancellationToken ct)
+    {
+        var course = await dbContext.Courses
+            .FirstOrDefaultAsync(existing => existing.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse<CourseDto>.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+
+        course.Status = CourseStatus.Draft;
+        await dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse<CourseDto>.Succeeded(CourseDto.From(course)));
     }
 
     [HttpPost("{courseId:guid}/enrollments")]

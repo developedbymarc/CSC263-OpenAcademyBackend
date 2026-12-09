@@ -124,6 +124,7 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
         {
             b.HasIndex(c => c.Slug).IsUnique();
             b.HasIndex(c => c.Name).IsUnique();
+            b.HasIndex(c => c.NormalizedName);
         });
 
         builder.Entity<Course>(b =>
