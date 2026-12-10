@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using OpenAcademy.Configuration.Options;
 using OpenAcademy.Constants;
 using OpenAcademy.Data;
@@ -30,11 +29,11 @@ public sealed class LessonAssetsController : ControllerBase
 
     public LessonAssetsController(
         ApplicationDbContext dbContext,
-        IOptions<IMediaService> mediaService,
+        IMediaService mediaService,
         ILogger<LessonAssetsController> logger)
     {
         _dbContext = dbContext;
-        _mediaService = mediaService.Value;
+        _mediaService = mediaService;
         _logger = logger;
     }
 

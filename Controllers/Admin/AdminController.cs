@@ -389,26 +389,38 @@ public class AdminController : ControllerBase
     {
         var reportTo = to ?? DateTimeOffset.UtcNow;
         var reportFrom = from ?? reportTo.AddDays(-30);
-        var usersByStatus = await _dbContext.Users.AsNoTracking()
+        var userStatusCounts = await _dbContext.Users.AsNoTracking()
             .GroupBy(user => user.Status)
-            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .Select(group => new { Status = group.Key, Count = group.Count() })
             .ToListAsync(ct);
-        var usersByRole = await (
+        var usersByStatus = userStatusCounts
+            .Select(group => new AdminCountDto(group.Status.ToString(), group.Count))
+            .ToArray();
+        var userRoleCounts = await (
                 from userRole in _dbContext.UserRoles.AsNoTracking()
                 join identityRole in _dbContext.Roles.AsNoTracking()
                     on userRole.RoleId equals identityRole.Id
                 group userRole by identityRole.Name into grouped
-                select new AdminCountDto(grouped.Key ?? "Unknown", grouped.Count()))
+                select new { Name = grouped.Key, Count = grouped.Count() })
+            .ToListAsync(ct);
+        var usersByRole = userRoleCounts
+            .Select(group => new AdminCountDto(group.Name ?? "Unknown", group.Count))
             .OrderBy(item => item.Name)
-            .ToListAsync(ct);
-        var coursesByStatus = await _dbContext.Courses.AsNoTracking()
+            .ToArray();
+        var courseStatusCounts = await _dbContext.Courses.AsNoTracking()
             .GroupBy(course => course.Status)
-            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .Select(group => new { Status = group.Key, Count = group.Count() })
             .ToListAsync(ct);
-        var enrollmentsByStatus = await _dbContext.Enrollments.AsNoTracking()
+        var coursesByStatus = courseStatusCounts
+            .Select(group => new AdminCountDto(group.Status.ToString(), group.Count))
+            .ToArray();
+        var enrollmentStatusCounts = await _dbContext.Enrollments.AsNoTracking()
             .GroupBy(enrollment => enrollment.Status)
-            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .Select(group => new { Status = group.Key, Count = group.Count() })
             .ToListAsync(ct);
+        var enrollmentsByStatus = enrollmentStatusCounts
+            .Select(group => new AdminCountDto(group.Status.ToString(), group.Count))
+            .ToArray();
         var totalReports = await _dbContext.Reports.CountAsync(ct);
         var openReports = await _dbContext.Reports.CountAsync(report => report.ClosedAt == null, ct);
         var reportsByStatus = new[]
