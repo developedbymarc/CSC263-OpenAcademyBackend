@@ -218,6 +218,11 @@ namespace OpenAcademy.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -227,6 +232,8 @@ namespace OpenAcademy.Migrations
 
                     b.HasIndex("Name")
                         .IsUnique();
+
+                    b.HasIndex("NormalizedName");
 
                     b.HasIndex("Slug")
                         .IsUnique();
@@ -397,6 +404,26 @@ namespace OpenAcademy.Migrations
                         });
                 });
 
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.LessonCompletion", b =>
+                {
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("LessonId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CompletedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("StudentId", "LessonId");
+
+                    b.HasIndex("LessonId");
+
+                    b.ToTable("LessonCompletions");
+                });
+
             modelBuilder.Entity("OpenAcademy.Entities.Courses.Module", b =>
                 {
                     b.Property<Guid>("Id")
@@ -435,6 +462,257 @@ namespace OpenAcademy.Migrations
                         {
                             t.HasCheckConstraint("CK_Modules_Order_NonNegative", "\"Order\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.Quiz", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CourseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<Guid>("ModuleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PassingPercentage")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(100);
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("Published");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CourseId");
+
+                    b.HasIndex("ModuleId");
+
+                    b.ToTable("Quizzes", t =>
+                        {
+                            t.HasCheckConstraint("CK_Quizzes_PassingPercentage", "\"PassingPercentage\" >= 0 AND \"PassingPercentage\" <= 100");
+                        });
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizAnswer", b =>
+                {
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsCorrect")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("SelectedOptionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("AttemptId", "QuestionId");
+
+                    b.HasIndex("QuestionId");
+
+                    b.HasIndex("SelectedOptionId");
+
+                    b.ToTable("QuizAnswers");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizAttempt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Passed")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Percentage")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("QuizId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("SubmittedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("TotalQuestions")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StudentId");
+
+                    b.HasIndex("QuizId", "StudentId");
+
+                    b.ToTable("QuizAttempts", t =>
+                        {
+                            t.HasCheckConstraint("CK_QuizAttempts_Percentage", "\"Percentage\" >= 0 AND \"Percentage\" <= 100");
+
+                            t.HasCheckConstraint("CK_QuizAttempts_Scores", "\"Score\" >= 0 AND \"Score\" <= \"TotalQuestions\"");
+                        });
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsCorrect")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("QuestionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuestionId");
+
+                    b.ToTable("QuizOptions");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizQuestion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("QuizId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("QuizId", "Order");
+
+                    b.ToTable("QuizQuestions", t =>
+                        {
+                            t.HasCheckConstraint("CK_QuizQuestions_Order_NonNegative", "\"Order\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Moderation.AdminModerationAlert", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("AdminId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("ReportId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReportId", "AdminId")
+                        .IsUnique();
+
+                    b.HasIndex("AdminId", "ReadAt", "CreatedAt");
+
+                    b.ToTable("AdminModerationAlerts");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Moderation.BannedWord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("NormalizedWord")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Word")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedWord")
+                        .IsUnique();
+
+                    b.ToTable("BannedWords");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Moderation.ModeratorAlert", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ModeratorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("ReportId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReportId", "ModeratorId")
+                        .IsUnique();
+
+                    b.HasIndex("ModeratorId", "ReadAt", "CreatedAt");
+
+                    b.ToTable("ModeratorAlerts");
                 });
 
             modelBuilder.Entity("OpenAcademy.Entities.Moderation.Report", b =>
@@ -490,6 +768,10 @@ namespace OpenAcademy.Migrations
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -889,6 +1171,23 @@ namespace OpenAcademy.Migrations
                     b.Navigation("Lesson");
                 });
 
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.LessonCompletion", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.Lesson", "Lesson")
+                        .WithMany()
+                        .HasForeignKey("LessonId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Users.RoleProfiles.StudentProfile", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Lesson");
+                });
+
             modelBuilder.Entity("OpenAcademy.Entities.Courses.Module", b =>
                 {
                     b.HasOne("OpenAcademy.Entities.Courses.Course", "Course")
@@ -898,6 +1197,131 @@ namespace OpenAcademy.Migrations
                         .IsRequired();
 
                     b.Navigation("Course");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.Quiz", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.Course", "Course")
+                        .WithMany("Quizzes")
+                        .HasForeignKey("CourseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Courses.Module", "Module")
+                        .WithMany("Quizzes")
+                        .HasForeignKey("ModuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Course");
+
+                    b.Navigation("Module");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizAnswer", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.QuizAttempt", "Attempt")
+                        .WithMany("Answers")
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Courses.QuizQuestion", "Question")
+                        .WithMany()
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Courses.QuizOption", "SelectedOption")
+                        .WithMany()
+                        .HasForeignKey("SelectedOptionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Attempt");
+
+                    b.Navigation("Question");
+
+                    b.Navigation("SelectedOption");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizAttempt", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.Quiz", "Quiz")
+                        .WithMany("Attempts")
+                        .HasForeignKey("QuizId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Users.RoleProfiles.StudentProfile", "StudentProfile")
+                        .WithMany("QuizAttempts")
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Quiz");
+
+                    b.Navigation("StudentProfile");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizOption", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.QuizQuestion", "Question")
+                        .WithMany("Options")
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Question");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizQuestion", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Courses.Quiz", "Quiz")
+                        .WithMany("Questions")
+                        .HasForeignKey("QuizId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Quiz");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Moderation.AdminModerationAlert", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Users.RoleProfiles.AdminProfile", "Admin")
+                        .WithMany()
+                        .HasForeignKey("AdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Moderation.Report", "Report")
+                        .WithMany()
+                        .HasForeignKey("ReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Admin");
+
+                    b.Navigation("Report");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Moderation.ModeratorAlert", b =>
+                {
+                    b.HasOne("OpenAcademy.Entities.Users.RoleProfiles.ModeratorProfile", "Moderator")
+                        .WithMany()
+                        .HasForeignKey("ModeratorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OpenAcademy.Entities.Moderation.Report", "Report")
+                        .WithMany()
+                        .HasForeignKey("ReportId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Moderator");
+
+                    b.Navigation("Report");
                 });
 
             modelBuilder.Entity("OpenAcademy.Entities.Moderation.Report", b =>
@@ -1002,6 +1426,8 @@ namespace OpenAcademy.Migrations
                     b.Navigation("Enrollments");
 
                     b.Navigation("Modules");
+
+                    b.Navigation("Quizzes");
                 });
 
             modelBuilder.Entity("OpenAcademy.Entities.Courses.Lesson", b =>
@@ -1012,6 +1438,25 @@ namespace OpenAcademy.Migrations
             modelBuilder.Entity("OpenAcademy.Entities.Courses.Module", b =>
                 {
                     b.Navigation("Lessons");
+
+                    b.Navigation("Quizzes");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.Quiz", b =>
+                {
+                    b.Navigation("Attempts");
+
+                    b.Navigation("Questions");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizAttempt", b =>
+                {
+                    b.Navigation("Answers");
+                });
+
+            modelBuilder.Entity("OpenAcademy.Entities.Courses.QuizQuestion", b =>
+                {
+                    b.Navigation("Options");
                 });
 
             modelBuilder.Entity("OpenAcademy.Entities.Users.ApplicationUser", b =>
@@ -1053,6 +1498,8 @@ namespace OpenAcademy.Migrations
             modelBuilder.Entity("OpenAcademy.Entities.Users.RoleProfiles.StudentProfile", b =>
                 {
                     b.Navigation("Enrollments");
+
+                    b.Navigation("QuizAttempts");
                 });
 #pragma warning restore 612, 618
         }

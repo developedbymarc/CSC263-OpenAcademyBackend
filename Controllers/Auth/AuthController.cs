@@ -49,8 +49,8 @@ public class AuthController : ControllerBase
 
     // local constants
     private const string ControllerName = "Auth";
-    private const string ResetPasswordPath = "/reset-password";
-    private const string SignInPath = "/sign-in";
+    private const string ResetPasswordPath = "/reset-passw";
+    private const string SignInPath = "/login";
 
     public AuthController(
         ApplicationDbContext dbContext,
@@ -566,7 +566,7 @@ public class AuthController : ControllerBase
             var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
             var escapedUserId = Uri.EscapeDataString(user.Id.ToString());
             var link =
-                $"{_frontendOptions.Origin}/{ResetPasswordPath}?token={encodedToken}&userId={escapedUserId}";
+                $"{_frontendOptions.Origin}/api/{ResetPasswordPath}?token={encodedToken}&userId={escapedUserId}";
 
             await _emailService.SendTemplatedEmailAsync(
                 EEmailTemplate.ResetPassword, new { first_name = user.FirstName, link }, user.Email!);
@@ -712,6 +712,12 @@ public class AuthController : ControllerBase
             values: new EmailConfirmationDto(user.Id.ToString(), Uri.EscapeDataString(token)),
             scheme: Request.Scheme
         );
+
+        if (link is null)
+            throw new InvalidOperationException("Could not generate the email confirmation link.");
+
+        // FIXME: later
+        link = link.Replace("api:8080", "app.ro3society.com/api", StringComparison.Ordinal);
 
         await _emailService.SendTemplatedEmailAsync(
             EEmailTemplate.EmailConfirmation,

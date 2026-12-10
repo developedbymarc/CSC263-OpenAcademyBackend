@@ -23,6 +23,11 @@ public sealed record CreateCourseRequest(
     [Required, MaxLength(1024)] string Description,
     IReadOnlyCollection<int>? CategoryIds = null);
 
+public sealed record UpdateCourseRequest(
+    [Required, MaxLength(128)] string Title,
+    [Required, MaxLength(1024)] string Description,
+    IReadOnlyCollection<int>? CategoryIds = null);
+
 public sealed record CourseDto(
     Guid Id,
     Guid InstructorId,

@@ -28,10 +28,19 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
     public DbSet<Course> Courses { get; set; }
     public DbSet<Module> Modules { get; set; }
     public DbSet<Lesson> Lessons { get; set; }
+    public DbSet<LessonCompletion> LessonCompletions { get; set; }
     public DbSet<LessonAsset> LessonAssets { get; set; }
     public DbSet<Enrollment> Enrollments { get; set; }
+    public DbSet<Quiz> Quizzes { get; set; }
+    public DbSet<QuizQuestion> QuizQuestions { get; set; }
+    public DbSet<QuizOption> QuizOptions { get; set; }
+    public DbSet<QuizAttempt> QuizAttempts { get; set; }
+    public DbSet<QuizAnswer> QuizAnswers { get; set; }
     public DbSet<Category> Categories { get; set; }
     public DbSet<Report> Reports { get; set; }
+    public DbSet<BannedWord> BannedWords { get; set; }
+    public DbSet<ModeratorAlert> ModeratorAlerts { get; set; }
+    public DbSet<AdminModerationAlert> AdminModerationAlerts { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
 
     // Convention used below:
@@ -124,6 +133,7 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
         {
             b.HasIndex(c => c.Slug).IsUnique();
             b.HasIndex(c => c.Name).IsUnique();
+            b.HasIndex(c => c.NormalizedName);
         });
 
         builder.Entity<Course>(b =>
@@ -168,6 +178,19 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
             b.ToTable(t => t.HasCheckConstraint("CK_Lessons_Order_NonNegative", "\"Order\" >= 0"));
         });
 
+        builder.Entity<LessonCompletion>(b =>
+        {
+            b.HasKey(completion => new { completion.StudentId, completion.LessonId });
+            b.Property(completion => completion.CompletedAt).HasDefaultValueSql("now()");
+            b.HasOne(completion => completion.Lesson).WithMany()
+                .HasForeignKey(completion => completion.LessonId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasOne<StudentProfile>().WithMany()
+                .HasForeignKey(completion => completion.StudentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(completion => completion.LessonId);
+        });
+
         builder.Entity<LessonAsset>(b =>
         {
             b.Property(a => a.Id).ValueGeneratedNever();
@@ -207,6 +230,66 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
 
             b.HasIndex(e => e.CourseId); // "who is enrolled in this course" / enrollment counts
         });
+
+        builder.Entity<Quiz>(b =>
+        {
+            b.Property(q => q.Id).ValueGeneratedNever();
+            b.Property(q => q.PassingPercentage).HasDefaultValue(100);
+            b.Property(q => q.Status).HasConversion<string>().HasMaxLength(32)
+                .HasSentinel(QuizStatus.Published)
+                .HasDefaultValue(QuizStatus.Published);
+            b.HasOne(q => q.Course).WithMany(c => c.Quizzes)
+                .HasForeignKey(q => q.CourseId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(q => q.Module).WithMany(m => m.Quizzes)
+                .HasForeignKey(q => q.ModuleId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(q => q.CourseId);
+            b.HasIndex(q => q.ModuleId);
+            b.ToTable(t => t.HasCheckConstraint("CK_Quizzes_PassingPercentage", "\"PassingPercentage\" >= 0 AND \"PassingPercentage\" <= 100"));
+        });
+
+        builder.Entity<QuizQuestion>(b =>
+        {
+            b.Property(q => q.Id).ValueGeneratedNever();
+            b.HasOne(q => q.Quiz).WithMany(quiz => quiz.Questions)
+                .HasForeignKey(q => q.QuizId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(q => new { q.QuizId, q.Order });
+            b.ToTable(t => t.HasCheckConstraint("CK_QuizQuestions_Order_NonNegative", "\"Order\" >= 0"));
+        });
+
+        builder.Entity<QuizOption>(b =>
+        {
+            b.Property(o => o.Id).ValueGeneratedNever();
+            b.HasOne(o => o.Question).WithMany(q => q.Options)
+                .HasForeignKey(o => o.QuestionId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(o => o.QuestionId);
+        });
+
+        builder.Entity<QuizAttempt>(b =>
+        {
+            b.Property(a => a.Id).ValueGeneratedNever();
+            b.Property(a => a.SubmittedAt).HasDefaultValueSql("now()");
+            b.HasOne(a => a.Quiz).WithMany(q => q.Attempts)
+                .HasForeignKey(a => a.QuizId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(a => a.StudentProfile).WithMany(p => p.QuizAttempts)
+                .HasForeignKey(a => a.StudentId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(a => new { a.QuizId, a.StudentId });
+            b.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_QuizAttempts_Percentage", "\"Percentage\" >= 0 AND \"Percentage\" <= 100");
+                t.HasCheckConstraint("CK_QuizAttempts_Scores", "\"Score\" >= 0 AND \"Score\" <= \"TotalQuestions\"");
+            });
+        });
+
+        builder.Entity<QuizAnswer>(b =>
+        {
+            b.HasKey(a => new { a.AttemptId, a.QuestionId });
+            b.HasOne(a => a.Attempt).WithMany(attempt => attempt.Answers)
+                .HasForeignKey(a => a.AttemptId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(a => a.Question).WithMany()
+                .HasForeignKey(a => a.QuestionId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(a => a.SelectedOption).WithMany()
+                .HasForeignKey(a => a.SelectedOptionId).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 
     // ---------------------------------------------------------------- moderation
@@ -216,6 +299,7 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
         builder.Entity<Report>(b =>
         {
             // Id is a long -> identity column by convention.
+            b.Property(r => r.Version).IsConcurrencyToken();
             b.Property(r => r.Reason).HasConversion<string>().HasMaxLength(32);
             b.Property(r => r.ClosureReason).HasConversion<string>().HasMaxLength(32);
 
@@ -239,6 +323,31 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
                 "CK_Reports_ClosureColumnsTogether",
                 "(\"ClosedAt\" IS NULL AND \"ClosedById\" IS NULL AND \"ClosureReason\" IS NULL) OR " +
                 "(\"ClosedAt\" IS NOT NULL AND \"ClosedById\" IS NOT NULL AND \"ClosureReason\" IS NOT NULL)"));
+        });
+
+        builder.Entity<BannedWord>(b =>
+        {
+            b.HasIndex(word => word.NormalizedWord).IsUnique();
+        });
+
+        builder.Entity<ModeratorAlert>(b =>
+        {
+            b.HasOne(alert => alert.Report).WithMany()
+                .HasForeignKey(alert => alert.ReportId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(alert => alert.Moderator).WithMany()
+                .HasForeignKey(alert => alert.ModeratorId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(alert => new { alert.ModeratorId, alert.ReadAt, alert.CreatedAt });
+            b.HasIndex(alert => new { alert.ReportId, alert.ModeratorId }).IsUnique();
+        });
+
+        builder.Entity<AdminModerationAlert>(b =>
+        {
+            b.HasOne(alert => alert.Report).WithMany()
+                .HasForeignKey(alert => alert.ReportId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(alert => alert.Admin).WithMany()
+                .HasForeignKey(alert => alert.AdminId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(alert => new { alert.AdminId, alert.ReadAt, alert.CreatedAt });
+            b.HasIndex(alert => new { alert.ReportId, alert.AdminId }).IsUnique();
         });
     }
 

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel.DataAnnotations;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -18,6 +20,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.Configuration;
 using OpenAcademy.Entities.Users.RoleProfiles;
 using OpenAcademy.Entities;
+using OpenAcademy.Entities.Administration;
+using OpenAcademy.Entities.Courses;
+using OpenAcademy.Entities.Moderation;
 
 namespace OpenAcademy.Controllers;
 
@@ -81,6 +86,385 @@ public class AdminController : ControllerBase
 
     private Guid? GetCurrentUserId() =>
         Guid.TryParse(_userManager.GetUserId(User), out var id) ? id : null;
+
+    [HttpGet("users")]
+    public async Task<ActionResult<ApiResponse<AdminPageDto<AdminUserListItemDto>>>> GetUsers(
+        [FromQuery, StringLength(256)] string? search,
+        [FromQuery] AccountStatus? status,
+        [FromQuery, StringLength(32)] string? role,
+        [FromQuery, Range(1, 1_000_000)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var query = _dbContext.Users.AsNoTracking();
+        if (status.HasValue)
+            query = query.Where(user => user.Status == status.Value);
+
+        if (!string.IsNullOrWhiteSpace(role))
+        {
+            var roleName = role.Trim();
+            if (!await _dbContext.Roles.AnyAsync(item => item.Name == roleName, ct))
+                return BadRequest(ApiResponse<AdminPageDto<AdminUserListItemDto>>.Failed(
+                    "The requested role does not exist.", "ROLE_NOT_FOUND"));
+            query = query.Where(user => _dbContext.UserRoles.Any(userRole =>
+                userRole.UserId == user.Id
+                && _dbContext.Roles.Any(item => item.Id == userRole.RoleId && item.Name == roleName)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var searchTerm = search.Trim();
+            query = query.Where(user =>
+                EF.Functions.ILike(user.Email!, $"%{searchTerm}%")
+                || EF.Functions.ILike(user.UserName!, $"%{searchTerm}%")
+                || EF.Functions.ILike(user.FirstName, $"%{searchTerm}%")
+                || EF.Functions.ILike(user.LastName, $"%{searchTerm}%"));
+        }
+
+        var totalCount = await query.CountAsync(ct);
+        var users = await query
+            .OrderBy(user => user.Email)
+            .ThenBy(user => user.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(user => new AdminUserListItemDto(
+                user.Id,
+                user.UserName ?? string.Empty,
+                user.Email ?? string.Empty,
+                user.FirstName,
+                user.LastName,
+                user.Status,
+                user.CreatedAt,
+                user.StatusUpdatedAt,
+                user.StatusUpdatedReason,
+                Array.Empty<string>(),
+                _dbContext.Courses.Count(course => course.InstructorId == user.Id),
+                _dbContext.Enrollments.Count(enrollment => enrollment.StudentId == user.Id),
+                _dbContext.Enrollments.Count(enrollment =>
+                    enrollment.StudentId == user.Id && enrollment.Status == EnrollmentStatus.Active),
+                _dbContext.Reports.Count(report => report.IssuerId == user.Id && report.ClosedAt == null)))
+            .ToListAsync(ct);
+
+        var userIds = users.Select(user => user.UserId).ToArray();
+        var rolesByUser = await (
+                from userRole in _dbContext.UserRoles.AsNoTracking()
+                join identityRole in _dbContext.Roles.AsNoTracking()
+                    on userRole.RoleId equals identityRole.Id
+                where userIds.Contains(userRole.UserId)
+                select new { userRole.UserId, identityRole.Name })
+            .ToListAsync(ct);
+        var roleMap = rolesByUser
+            .GroupBy(item => item.UserId)
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<string>)group
+                .Select(item => item.Name ?? string.Empty)
+                .OrderBy(name => name)
+                .ToArray());
+        var items = users.Select(user => user with
+        {
+            Roles = roleMap.GetValueOrDefault(user.UserId, Array.Empty<string>())
+        }).ToArray();
+
+        return Ok(ApiResponse<AdminPageDto<AdminUserListItemDto>>.Succeeded(
+            new AdminPageDto<AdminUserListItemDto>(items, page, pageSize, totalCount)));
+    }
+
+    [HttpPatch("users/{userId:guid}/status")]
+    public async Task<ActionResult<ApiResponse>> UpdateUserStatus(
+        Guid userId,
+        [FromBody] UpdateAdminUserStatusRequest request,
+        CancellationToken ct)
+    {
+        if (request.Status is not (AccountStatus.Active or AccountStatus.Disabled))
+            return BadRequest(ApiResponse.Failed(
+                "Only Active and Disabled account statuses can be managed here.",
+                "INVALID_ACCOUNT_STATUS"));
+        var targetStatus = request.Status.Value;
+        if (targetStatus == AccountStatus.Disabled && string.IsNullOrWhiteSpace(request.Reason))
+            return BadRequest(ApiResponse.Failed(
+                "A reason is required when disabling an account.", "STATUS_REASON_REQUIRED"));
+
+        var actorId = GetCurrentUserId();
+        if (actorId is null)
+            return Forbid();
+        if (actorId == userId)
+            return Conflict(ApiResponse.Failed(
+                "Administrators cannot disable or change their own account.", "SELF_STATUS_CHANGE"));
+
+        var user = await _dbContext.Users.FirstOrDefaultAsync(item => item.Id == userId, ct);
+        if (user is null)
+            return NotFound(ApiResponse.Failed("The user was not found.", "USER_NOT_FOUND"));
+
+        var protectedRole = await (
+                from userRole in _dbContext.UserRoles
+                join identityRole in _dbContext.Roles on userRole.RoleId equals identityRole.Id
+                where userRole.UserId == userId
+                    && (identityRole.Name == RoleNames.Admin || identityRole.Name == RoleNames.Root)
+                select identityRole.Name)
+            .FirstOrDefaultAsync(ct);
+        if (protectedRole is not null)
+            return Conflict(ApiResponse.Failed(
+                "Admin and root accounts can only be managed by the root administrator.",
+                "PROTECTED_ACCOUNT"));
+
+        var previousStatus = user.Status;
+        var now = DateTimeOffset.UtcNow;
+        user.Status = targetStatus;
+        user.StatusUpdatedAt = now;
+        user.StatusUpdatedReason = string.IsNullOrWhiteSpace(request.Reason)
+            ? (targetStatus == AccountStatus.Disabled
+                ? "Account disabled by administrator."
+                : "Account re-enabled by administrator.")
+            : request.Reason.Trim();
+        if (targetStatus == AccountStatus.Disabled)
+        {
+            user.LockoutEnabled = true;
+            user.LockoutEnd = DateTimeOffset.MaxValue;
+        }
+        else
+        {
+            user.LockoutEnd = null;
+            user.AccessFailedCount = 0;
+        }
+        _dbContext.AuditLogs.Add(new AuditLog
+        {
+            ActorId = actorId,
+            Action = targetStatus == AccountStatus.Disabled ? "Admin.UserDisabled" : "Admin.UserEnabled",
+            TargetType = "User",
+            TargetId = user.Id.ToString(),
+            Details = JsonSerializer.Serialize(new
+            {
+                previousStatus,
+                newStatus = targetStatus,
+                reason = user.StatusUpdatedReason
+            })
+        });
+        await _dbContext.SaveChangesAsync(ct);
+
+        if (targetStatus == AccountStatus.Disabled)
+            await _refreshTokenService.RevokeAllForUserAsync(user.Id, ct);
+
+        return Ok(ApiResponse.Succeeded(
+            targetStatus == AccountStatus.Disabled ? "The user account was disabled." : "The user account was enabled."));
+    }
+
+    [HttpDelete("users/{userId:guid}")]
+    public Task<ActionResult<ApiResponse>> DisableUser(Guid userId, CancellationToken ct) =>
+        UpdateUserStatus(userId, new UpdateAdminUserStatusRequest(
+            AccountStatus.Disabled,
+            "Account disabled by administrator via account removal endpoint."), ct);
+
+    [HttpGet("courses")]
+    public async Task<ActionResult<ApiResponse<AdminPageDto<AdminCourseListItemDto>>>> GetCourses(
+        [FromQuery, StringLength(256)] string? search,
+        [FromQuery] CourseStatus? status,
+        [FromQuery] Guid? instructorId,
+        [FromQuery, Range(1, 1_000_000)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var query = _dbContext.Courses.AsNoTracking();
+        if (status.HasValue)
+            query = query.Where(course => course.Status == status.Value);
+        if (instructorId.HasValue)
+            query = query.Where(course => course.InstructorId == instructorId.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var searchTerm = search.Trim();
+            query = query.Where(course =>
+                EF.Functions.ILike(course.Title, $"%{searchTerm}%")
+                || EF.Functions.ILike(course.Description, $"%{searchTerm}%")
+                || EF.Functions.ILike(course.InstructorProfile.User.Email!, $"%{searchTerm}%")
+                || EF.Functions.ILike(course.InstructorProfile.User.FirstName, $"%{searchTerm}%")
+                || EF.Functions.ILike(course.InstructorProfile.User.LastName, $"%{searchTerm}%"));
+        }
+
+        var totalCount = await query.CountAsync(ct);
+        var items = await query
+            .OrderBy(course => course.Title)
+            .ThenBy(course => course.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(course => new AdminCourseListItemDto(
+                course.Id,
+                course.Title,
+                course.Status,
+                course.InstructorId,
+                course.InstructorProfile.User.FirstName + " " + course.InstructorProfile.User.LastName,
+                course.InstructorProfile.User.Email ?? string.Empty,
+                course.CreatedAt,
+                course.UpdatedAt,
+                course.Enrollments.Count,
+                course.Enrollments.Count(enrollment => enrollment.Status == EnrollmentStatus.Active),
+                course.Modules.Count,
+                course.Modules.Sum(module => module.Lessons.Count),
+                _dbContext.Reports.Count(report =>
+                    report.ClosedAt == null
+                    && report.ContentId == course.Id.ToString()
+                    && report.ContentType != null
+                    && report.ContentType.ToLower() == "course")))
+            .ToListAsync(ct);
+
+        return Ok(ApiResponse<AdminPageDto<AdminCourseListItemDto>>.Succeeded(
+            new AdminPageDto<AdminCourseListItemDto>(items, page, pageSize, totalCount)));
+    }
+
+    [HttpPatch("courses/{courseId:guid}/status")]
+    public async Task<ActionResult<ApiResponse>> UpdateCourseStatus(
+        Guid courseId,
+        [FromBody] UpdateAdminCourseStatusRequest request,
+        CancellationToken ct)
+    {
+        if (request.Status is null || !Enum.IsDefined(request.Status.Value))
+            return BadRequest(ApiResponse.Failed("A valid course status is required.", "INVALID_COURSE_STATUS"));
+        var targetStatus = request.Status.Value;
+
+        var course = await _dbContext.Courses.FirstOrDefaultAsync(item => item.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+        if ((course.Status == CourseStatus.ModerationHold
+                && targetStatus != CourseStatus.ModerationHold)
+            || targetStatus == CourseStatus.Published)
+        {
+            var hasOpenReports = await _dbContext.Reports.AsNoTracking().AnyAsync(report =>
+                report.ClosedAt == null
+                && report.ContentId == courseId.ToString()
+                && report.ContentType != null
+                && report.ContentType.ToLower() == "course", ct);
+            if (hasOpenReports)
+                return Conflict(ApiResponse.Failed(
+                    "A course with open moderation reports cannot be published or restored from moderation hold.",
+                    "COURSE_HAS_OPEN_REPORTS"));
+        }
+        if (targetStatus == CourseStatus.Draft
+            && course.Status == CourseStatus.Published
+            && await _dbContext.Enrollments.AnyAsync(enrollment =>
+                enrollment.CourseId == courseId && enrollment.Status == EnrollmentStatus.Active, ct))
+            return Conflict(ApiResponse.Failed(
+                "A published course with active enrollments cannot be moved to draft. Put it on moderation hold if access must be suspended.",
+                "COURSE_HAS_ACTIVE_ENROLLMENTS"));
+
+        var previousStatus = course.Status;
+        course.Status = targetStatus;
+        _dbContext.AuditLogs.Add(new AuditLog
+        {
+            ActorId = GetCurrentUserId(),
+            Action = "Admin.CourseStatusChanged",
+            TargetType = "Course",
+            TargetId = course.Id.ToString(),
+            Details = JsonSerializer.Serialize(new
+            {
+                previousStatus,
+                newStatus = targetStatus,
+                reason = request.Reason?.Trim()
+            })
+        });
+        await _dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse.Succeeded("The course status was updated."));
+    }
+
+    [HttpGet("dashboard")]
+    public async Task<ActionResult<ApiResponse<AdminPlatformReportDto>>> Dashboard(CancellationToken ct) =>
+        await GetPlatformReport(null, null, ct);
+
+    [HttpGet("reports/platform")]
+    public async Task<ActionResult<ApiResponse<AdminPlatformReportDto>>> PlatformReport(
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var reportTo = to ?? now;
+        var reportFrom = from ?? reportTo.AddDays(-30);
+        if (reportFrom > reportTo || reportTo > now.AddMinutes(5) || reportTo - reportFrom > TimeSpan.FromDays(366))
+            return BadRequest(ApiResponse<AdminPlatformReportDto>.Failed(
+                "The report range must be ordered, no longer than 366 days, and cannot end in the future.",
+                "INVALID_REPORT_RANGE"));
+        return await GetPlatformReport(reportFrom, reportTo, ct);
+    }
+
+    private async Task<ActionResult<ApiResponse<AdminPlatformReportDto>>> GetPlatformReport(
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken ct)
+    {
+        var reportTo = to ?? DateTimeOffset.UtcNow;
+        var reportFrom = from ?? reportTo.AddDays(-30);
+        var usersByStatus = await _dbContext.Users.AsNoTracking()
+            .GroupBy(user => user.Status)
+            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .ToListAsync(ct);
+        var usersByRole = await (
+                from userRole in _dbContext.UserRoles.AsNoTracking()
+                join identityRole in _dbContext.Roles.AsNoTracking()
+                    on userRole.RoleId equals identityRole.Id
+                group userRole by identityRole.Name into grouped
+                select new AdminCountDto(grouped.Key ?? "Unknown", grouped.Count()))
+            .OrderBy(item => item.Name)
+            .ToListAsync(ct);
+        var coursesByStatus = await _dbContext.Courses.AsNoTracking()
+            .GroupBy(course => course.Status)
+            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .ToListAsync(ct);
+        var enrollmentsByStatus = await _dbContext.Enrollments.AsNoTracking()
+            .GroupBy(enrollment => enrollment.Status)
+            .Select(group => new AdminCountDto(group.Key.ToString(), group.Count()))
+            .ToListAsync(ct);
+        var totalReports = await _dbContext.Reports.CountAsync(ct);
+        var openReports = await _dbContext.Reports.CountAsync(report => report.ClosedAt == null, ct);
+        var reportsByStatus = new[]
+        {
+            new AdminCountDto("Open", openReports),
+            new AdminCountDto("Closed", totalReports - openReports)
+        };
+
+        var auditQuery = _dbContext.AuditLogs.AsNoTracking()
+            .Where(item => item.Timestamp >= reportFrom && item.Timestamp <= reportTo);
+        var auditEvents = await auditQuery.CountAsync(ct);
+        var activityByAction = await auditQuery
+            .GroupBy(item => item.Action)
+            .Select(group => new AdminCountDto(group.Key, group.Count()))
+            .OrderByDescending(item => item.Count)
+            .ThenBy(item => item.Name)
+            .Take(20)
+            .ToListAsync(ct);
+        var recentActivity = await auditQuery
+            .OrderByDescending(item => item.Timestamp)
+            .ThenByDescending(item => item.Id)
+            .Take(20)
+            .Select(item => new AdminActivityDto(
+                item.Timestamp, item.Action, item.TargetType, item.TargetId, item.ActorId, item.Actor!.Email))
+            .ToListAsync(ct);
+
+        var report = new AdminPlatformReportDto(
+            reportFrom,
+            reportTo,
+            await _dbContext.Users.CountAsync(ct),
+            await _dbContext.Courses.CountAsync(ct),
+            await _dbContext.Enrollments.CountAsync(ct),
+            await _dbContext.LessonCompletions.CountAsync(ct),
+            await _dbContext.QuizAttempts.CountAsync(ct),
+            totalReports,
+            openReports,
+            usersByRole,
+            usersByStatus,
+            coursesByStatus,
+            enrollmentsByStatus,
+            reportsByStatus,
+            await _dbContext.Users.CountAsync(user => user.CreatedAt >= reportFrom && user.CreatedAt <= reportTo, ct),
+            await _dbContext.Courses.CountAsync(course => course.CreatedAt >= reportFrom && course.CreatedAt <= reportTo, ct),
+            await _dbContext.Enrollments.CountAsync(enrollment =>
+                enrollment.EnrollmentDate >= reportFrom && enrollment.EnrollmentDate <= reportTo, ct),
+            await _dbContext.LessonCompletions.CountAsync(completion =>
+                completion.CompletedAt >= reportFrom && completion.CompletedAt <= reportTo, ct),
+            await _dbContext.QuizAttempts.CountAsync(attempt =>
+                attempt.SubmittedAt >= reportFrom && attempt.SubmittedAt <= reportTo, ct),
+            await _dbContext.Reports.CountAsync(item =>
+                item.CreatedAt >= reportFrom && item.CreatedAt <= reportTo, ct),
+            auditEvents,
+            activityByAction,
+            recentActivity);
+        return Ok(ApiResponse<AdminPlatformReportDto>.Succeeded(report));
+    }
 
     // TODO: Invite instead of provisioning a role.
     //       Or provision a role and make them reset the password
@@ -162,6 +546,14 @@ public class AdminController : ControllerBase
 
                 await _dbContext.ModeratorProfiles.AddAsync(new ModeratorProfile
                     { UserId = moderator.Id, CreatedAt = DateTimeOffset.UtcNow });
+                _dbContext.AuditLogs.Add(new AuditLog
+                {
+                    ActorId = GetCurrentUserId(),
+                    Action = "Admin.ModeratorCreated",
+                    TargetType = "User",
+                    TargetId = moderator.Id.ToString(),
+                    Details = JsonSerializer.Serialize(new { role = RoleNames.Moderator })
+                });
                 await _dbContext.SaveChangesAsync();
 
                 await tx.CommitAsync();
@@ -233,6 +625,7 @@ public class AdminController : ControllerBase
     {
         IdentityResult? failure = null;
         ApplicationUser? disabledModerator = null;
+        var targetWasProtected = false;
 
         try
         {
@@ -251,8 +644,18 @@ public class AdminController : ControllerBase
                     await tx.RollbackAsync();
                     return;
                 }
+                var isModerator = await _userManager.IsInRoleAsync(moderator, RoleNames.Moderator);
+                var isPrivileged = await _userManager.IsInRoleAsync(moderator, RoleNames.Admin)
+                    || await _userManager.IsInRoleAsync(moderator, RoleNames.Root);
+                if (!isModerator || isPrivileged || GetCurrentUserId() == moderator.Id)
+                {
+                    targetWasProtected = true;
+                    await tx.RollbackAsync();
+                    return;
+                }
 
                 var now = DateTimeOffset.UtcNow;
+                var previousStatus = moderator.Status;
                 moderator.Status = AccountStatus.Disabled;
                 moderator.StatusUpdatedAt = now;
                 moderator.StatusUpdatedReason = "Account disabled by administrator.";
@@ -268,6 +671,20 @@ public class AdminController : ControllerBase
                 }
 
                 await _refreshTokenService.RevokeAllForUserAsync(moderator.Id);
+                _dbContext.AuditLogs.Add(new AuditLog
+                {
+                    ActorId = GetCurrentUserId(),
+                    Action = "Admin.ModeratorDisabled",
+                    TargetType = "User",
+                    TargetId = moderator.Id.ToString(),
+                    Details = JsonSerializer.Serialize(new
+                    {
+                        previousStatus,
+                        newStatus = moderator.Status,
+                        reason = moderator.StatusUpdatedReason
+                    })
+                });
+                await _dbContext.SaveChangesAsync();
 
                 await tx.CommitAsync();
                 disabledModerator = moderator;
@@ -288,6 +705,10 @@ public class AdminController : ControllerBase
 
         if (disabledModerator is null && failure is null)
         {
+            if (targetWasProtected)
+                return Conflict(ApiResponse.Failed(
+                    "Only non-privileged moderator accounts other than your own can be disabled here.",
+                    "PROTECTED_ACCOUNT"));
             return NotFound(ApiResponse.Failed("Moderator user not found."));
         }
 

@@ -18,9 +18,9 @@ namespace OpenAcademy.Authorization;
 //   Operation   Instructor (owner)   Student                  Admin   Moderator
 //   Read        yes                  yes, if enrolled/visible yes     yes
 //   Edit        yes
-//   Delete      yes
+//   Delete      yes, unless active enrollments
 //   Publish     yes (unless held)
-//   Unpublish   yes                                           yes
+//   Unpublish   yes, unless active enrollments                yes
 //   Enroll                           yes, if course published
 //
 // Root is always refused. Everything fails closed: unknown resource, malformed id, no user => no.
@@ -32,7 +32,7 @@ namespace OpenAcademy.Authorization;
 //   Enrollment    CourseId, StudentId, Status                  (DbSet: Enrollments)
 // ---------------------------------------------------------------------------------------------
 
-public enum CourseResourceKind { Course, Module, Lesson, Asset }
+public enum CourseResourceKind { Course, Module, Lesson, Asset, Quiz }
 
 /// <summary>A reference to anything that lives under a course.</summary>
 public readonly record struct CourseResource(CourseResourceKind Kind, Guid Id);
@@ -68,7 +68,8 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
         Guid InstructorId,
         bool ModerationHold,
         bool Visible,     // course, module and lesson are all published, as far as the resource goes
-        bool Enrolled);
+        bool Enrolled,
+        bool HasActiveEnrollments);
 
     public async Task<bool> CanAsync(
         ClaimsPrincipal user,
@@ -95,8 +96,12 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
             nameof(CourseOperations.Read) =>
                 isInstructor || isAdmin || isModerator || facts is { Enrolled: true, Visible: true },
 
-            nameof(CourseOperations.Edit) or nameof(CourseOperations.Delete) =>
+            nameof(CourseOperations.Edit) =>
                 isInstructor,
+
+            nameof(CourseOperations.Delete) =>
+                isInstructor
+                && (resource.Kind != CourseResourceKind.Course || !facts.HasActiveEnrollments),
 
             // An instructor cannot re-publish while staff have the course on hold.
             nameof(CourseOperations.Publish) =>
@@ -105,7 +110,9 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
             // Admins may take content down but never delete it.
             // Add "|| isModerator" if access controls are changed to allow moderators to unpublish too.
             nameof(CourseOperations.Unpublish) =>
-                isInstructor || isAdmin,
+                (isInstructor
+                 && (resource.Kind != CourseResourceKind.Course || !facts.HasActiveEnrollments))
+                || isAdmin,
 
             nameof(CourseOperations.Enroll) =>
                 resource.Kind == CourseResourceKind.Course
@@ -132,6 +139,8 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                         c.Status == CourseStatus.ModerationHold,
                         c.Status == CourseStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == c.Id && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == c.Id
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
@@ -145,6 +154,8 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                         m.Course.Status == CourseStatus.Published
                             && m.Status == ModuleStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == m.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == m.CourseId
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
@@ -160,6 +171,8 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                             && l.Module.Status == ModuleStatus.Published
                             && l.Status == LessonStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == l.Module.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == l.Module.CourseId
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
@@ -175,6 +188,25 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                             && a.Lesson.Module.Status == ModuleStatus.Published
                             && a.Lesson.Status == LessonStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == a.Lesson.Module.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == a.Lesson.Module.CourseId
+                            && e.Status == EnrollmentStatus.Active)))
+                    .SingleOrDefaultAsync(ct);
+
+            case CourseResourceKind.Quiz:
+                return await db.Quizzes.AsNoTracking()
+                    .Where(q => q.Id == id)
+                    .Select(q => new Facts(
+                        q.Course.InstructorId,
+                        q.Course.Status == CourseStatus.ModerationHold
+                            || q.Module.Status == ModuleStatus.ModerationHold
+                            || q.Status == QuizStatus.ModerationHold,
+                        q.Course.Status == CourseStatus.Published
+                            && q.Module.Status == ModuleStatus.Published
+                            && q.Status == QuizStatus.Published,
+                        db.Enrollments.Any(e => e.CourseId == q.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == q.CourseId
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
@@ -191,6 +223,7 @@ internal static class CourseRouteResolver
     // Most specific first. The first key that is present decides; less specific keys are ignored.
     private static readonly (string Key, CourseResourceKind Kind)[] Keys =
     [
+        ("quizId",   CourseResourceKind.Quiz),
         ("assetId",  CourseResourceKind.Asset),
         ("lessonId", CourseResourceKind.Lesson),
         ("moduleId", CourseResourceKind.Module),
