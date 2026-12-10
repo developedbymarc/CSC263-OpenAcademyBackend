@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,18 +10,18 @@ using OpenAcademy.Responses;
 namespace OpenAcademy.Controllers;
 
 [ApiController]
-[Route("Courses/{courseId:guid}/Quizzes")]
+[Route("Courses/{courseId:guid}/Modules/{moduleId:guid}/Quizzes")]
 public sealed class QuizController(ApplicationDbContext dbContext) : ControllerBase
 {
     [HttpPost]
     [Authorize(Policy = PolicyNames.CanEditCourseContent)]
     public async Task<ActionResult<ApiResponse<QuizDto>>> Create(
-        Guid courseId, [FromBody] CreateQuizRequest request, CancellationToken ct)
+        Guid courseId, Guid moduleId, [FromBody] CreateQuizRequest request, CancellationToken ct)
     {
-        var course = await dbContext.Courses
-            .FirstOrDefaultAsync(c => c.Id == courseId, ct);
-        if (course is null)
-            return NotFound(ApiResponse<QuizDto>.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+        var moduleExists = await dbContext.Modules.AsNoTracking()
+            .AnyAsync(module => module.Id == moduleId && module.CourseId == courseId, ct);
+        if (!moduleExists)
+            return NotFound(ApiResponse<QuizDto>.Failed("The module was not found.", "MODULE_NOT_FOUND"));
 
         if (request.Questions is null || request.Questions.Count == 0)
             return BadRequest(ApiResponse<QuizDto>.Failed("A quiz must contain at least one question.", "QUIZ_VALIDATION"));
@@ -30,6 +29,7 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
         var quiz = new Quiz
         {
             CourseId = courseId,
+            ModuleId = moduleId,
             Title = request.Title,
             Description = request.Description,
             PassingPercentage = request.PassingPercentage
@@ -68,26 +68,23 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
     [HttpGet]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<QuizDto>>>> List(
-        Guid courseId, CancellationToken ct)
+        Guid courseId, Guid moduleId, CancellationToken ct)
     {
         var quizzes = await dbContext.Quizzes.AsNoTracking()
-            .Where(q => q.CourseId == courseId)
+            .Where(q => q.CourseId == courseId && q.ModuleId == moduleId)
             .Include(q => q.Questions).ThenInclude(question => question.Options)
             .OrderBy(q => q.CreatedAt)
             .ThenBy(q => q.Id)
             .ToListAsync(ct);
 
-        var isInstructor = TryGetCurrentUserId(out var userId)
-            && await dbContext.Courses.AsNoTracking()
-                .AnyAsync(c => c.Id == courseId && c.InstructorId == userId, ct);
-
         return Ok(ApiResponse<IReadOnlyList<QuizDto>>.Succeeded(
-            quizzes.Select(q => ToDto(q, isInstructor)).ToArray()));
+            quizzes.Select(ToDto).ToArray()));
     }
 
-    private static QuizDto ToDto(Quiz quiz, bool includeCorrectAnswers = false) => new(
+    internal static QuizDto ToDto(Quiz quiz) => new(
         quiz.Id,
         quiz.CourseId,
+        quiz.ModuleId,
         quiz.Title,
         quiz.Description,
         quiz.PassingPercentage,
@@ -103,10 +100,4 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
                     .Select(option => new QuizOptionDto(option.Id, option.Text))
                     .ToArray()))
             .ToArray());
-
-    private bool TryGetCurrentUserId(out Guid userId)
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
-    }
 }

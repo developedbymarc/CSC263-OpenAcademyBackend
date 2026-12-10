@@ -22,6 +22,7 @@ public sealed record QuizQuestionDto(Guid Id, string Text, int Order, IReadOnlyL
 public sealed record QuizDto(
     Guid Id,
     Guid CourseId,
+    Guid ModuleId,
     string Title,
     string Description,
     int PassingPercentage,

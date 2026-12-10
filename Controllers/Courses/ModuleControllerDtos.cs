@@ -14,7 +14,8 @@ public sealed record ModuleDto(
     string Title,
     string Description,
     int Order,
-    ModuleStatus Status)
+    ModuleStatus Status,
+    IReadOnlyList<ModuleQuizDto> Quizzes)
 {
     public static ModuleDto From(Entities.Courses.Module module) => new(
         module.Id,
@@ -22,6 +23,13 @@ public sealed record ModuleDto(
         module.Title,
         module.Description,
         module.Order,
-        module.Status);
+        module.Status,
+        module.Quizzes
+            .OrderBy(quiz => quiz.CreatedAt)
+            .ThenBy(quiz => quiz.Id)
+            .Select(quiz => new ModuleQuizDto(quiz.Id, quiz.Title, quiz.Description))
+            .ToArray());
 }
+
+public sealed record ModuleQuizDto(Guid Id, string Title, string Description);
 

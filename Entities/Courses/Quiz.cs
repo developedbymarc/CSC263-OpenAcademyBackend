@@ -8,6 +8,9 @@ public class Quiz : ITimestamped
     [Required]
     public Guid CourseId { get; set; }
     public Course Course { get; set; } = null!;
+    [Required]
+    public Guid ModuleId { get; set; }
+    public Module Module { get; set; } = null!;
 
     [Required, MaxLength(128)]
     public string Title { get; set; } = null!;

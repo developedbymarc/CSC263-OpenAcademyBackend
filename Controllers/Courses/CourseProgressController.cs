@@ -1,0 +1,214 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using OpenAcademy.Constants;
+using OpenAcademy.Data;
+using OpenAcademy.Entities;
+using OpenAcademy.Entities.Courses;
+using OpenAcademy.Responses;
+
+namespace OpenAcademy.Controllers;
+
+[ApiController]
+[Route("Courses/{courseId:guid}/Progress")]
+public sealed class CourseProgressController(ApplicationDbContext dbContext) : ControllerBase
+{
+    [HttpPost("~/Courses/{courseId:guid}/Modules/{moduleId:guid}/Lessons/{lessonId:guid}/completion")]
+    [Authorize(Roles = RoleNames.Student)]
+    [Authorize(Policy = PolicyNames.CanReadCourseContent)]
+    public async Task<ActionResult<ApiResponse<LessonCompletionDto>>> CompleteLesson(
+        Guid courseId, Guid moduleId, Guid lessonId, CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(out var studentId))
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Failed(message: "Forbidden"));
+
+        var lessonExists = await dbContext.Lessons.AsNoTracking().AnyAsync(lesson =>
+            lesson.Id == lessonId
+            && lesson.ModuleId == moduleId
+            && lesson.Module.CourseId == courseId, ct);
+        if (!lessonExists)
+            return NotFound(ApiResponse<LessonCompletionDto>.Failed(
+                "The lesson was not found.", "LESSON_NOT_FOUND"));
+
+        var completion = await dbContext.LessonCompletions
+            .FirstOrDefaultAsync(item => item.StudentId == studentId && item.LessonId == lessonId, ct);
+        if (completion is null)
+        {
+            completion = new LessonCompletion
+            {
+                StudentId = studentId,
+                LessonId = lessonId,
+                CompletedAt = DateTimeOffset.UtcNow
+            };
+            dbContext.LessonCompletions.Add(completion);
+            await dbContext.SaveChangesAsync(ct);
+        }
+
+        return Ok(ApiResponse<LessonCompletionDto>.Succeeded(
+            new LessonCompletionDto(completion.LessonId, completion.CompletedAt)));
+    }
+
+    [HttpGet("Me")]
+    [Authorize(Roles = RoleNames.Student)]
+    [Authorize(Policy = PolicyNames.CanReadCourseContent)]
+    public async Task<ActionResult<ApiResponse<CourseProgressDto>>> MyProgress(
+        Guid courseId, CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(out var studentId))
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Failed(message: "Forbidden"));
+
+        var progress = await GetProgressAsync(courseId, studentId, ct);
+        if (progress is null)
+            return NotFound(ApiResponse<CourseProgressDto>.Failed(
+                "The course was not found.", "COURSE_NOT_FOUND"));
+
+        return Ok(ApiResponse<CourseProgressDto>.Succeeded(progress));
+    }
+
+    [HttpGet("Students")]
+    [Authorize(Roles = RoleNames.Instructor)]
+    [Authorize(Policy = PolicyNames.CanReadCourseContent)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<StudentCourseProgressDto>>>> EnrolledStudents(
+        Guid courseId, CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(out var instructorId))
+            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Failed(message: "Forbidden"));
+
+        if (!await dbContext.Courses.AsNoTracking()
+                .AnyAsync(course => course.Id == courseId && course.InstructorId == instructorId, ct))
+            return Forbid();
+
+        var modules = await GetModuleLessonCountsAsync(courseId, ct);
+        var enrollments = await dbContext.Enrollments.AsNoTracking()
+            .Where(enrollment => enrollment.CourseId == courseId
+                && enrollment.Status == EnrollmentStatus.Active)
+            .OrderBy(enrollment => enrollment.StudentId)
+            .Select(enrollment => new
+            {
+                enrollment.StudentId,
+                enrollment.StudentProfile.User.FirstName,
+                enrollment.StudentProfile.User.LastName
+            })
+            .ToListAsync(ct);
+        var studentIds = enrollments.Select(enrollment => enrollment.StudentId).ToArray();
+        var completionCounts = await dbContext.LessonCompletions.AsNoTracking()
+            .Where(completion => studentIds.Contains(completion.StudentId)
+                && completion.Lesson.Module.CourseId == courseId
+                && completion.Lesson.Status == LessonStatus.Published
+                && completion.Lesson.Module.Status == ModuleStatus.Published)
+            .GroupBy(completion => new { completion.StudentId, completion.Lesson.ModuleId })
+            .Select(group => new
+            {
+                group.Key.StudentId,
+                group.Key.ModuleId,
+                Completed = group.Count()
+            })
+            .ToListAsync(ct);
+        var countsByStudent = completionCounts
+            .GroupBy(count => count.StudentId)
+            .ToDictionary(group => group.Key, group => group.ToDictionary(
+                count => count.ModuleId, count => count.Completed));
+        var totalLessons = modules.Sum(module => module.TotalLessons);
+
+        var result = enrollments.Select(enrollment =>
+        {
+            countsByStudent.TryGetValue(enrollment.StudentId, out var counts);
+            var moduleProgress = modules.Select(module =>
+            {
+                var completed = counts?.GetValueOrDefault(module.Id) ?? 0;
+                return new ModuleCompletionRateDto(
+                    module.Id, module.Title, completed, module.TotalLessons,
+                    Percentage(completed, module.TotalLessons));
+            }).ToArray();
+            var totalCompleted = moduleProgress.Sum(module => module.CompletedLessons);
+            return new StudentCourseProgressDto(
+                enrollment.StudentId,
+                $"{enrollment.FirstName} {enrollment.LastName}",
+                Percentage(totalCompleted, totalLessons),
+                totalCompleted,
+                totalLessons,
+                moduleProgress);
+        }).ToArray();
+
+        return Ok(ApiResponse<IReadOnlyList<StudentCourseProgressDto>>.Succeeded(result));
+    }
+
+    private async Task<CourseProgressDto?> GetProgressAsync(
+        Guid courseId, Guid studentId, CancellationToken ct)
+    {
+        var modules = await GetModuleLessonCountsAsync(courseId, ct);
+        var courseExists = await dbContext.Courses.AsNoTracking()
+            .AnyAsync(course => course.Id == courseId, ct);
+        if (!courseExists) return null;
+
+        var moduleIds = modules.Select(module => module.Id).ToArray();
+        var lessons = await dbContext.Lessons.AsNoTracking()
+            .Where(lesson => moduleIds.Contains(lesson.ModuleId)
+                && lesson.Status == LessonStatus.Published)
+            .OrderBy(lesson => lesson.Order)
+            .ThenBy(lesson => lesson.Id)
+            .Select(lesson => new
+            {
+                lesson.Id,
+                lesson.ModuleId,
+                lesson.Title,
+                lesson.Order
+            })
+            .ToListAsync(ct);
+        var lessonIds = lessons.Select(lesson => lesson.Id).ToArray();
+        var completedAtByLesson = await dbContext.LessonCompletions.AsNoTracking()
+            .Where(completion => completion.StudentId == studentId
+                && lessonIds.Contains(completion.LessonId))
+            .ToDictionaryAsync(completion => completion.LessonId,
+                completion => completion.CompletedAt, ct);
+
+        var moduleProgress = modules.Select(module =>
+        {
+            var moduleLessons = lessons
+                .Where(lesson => lesson.ModuleId == module.Id)
+                .Select(lesson =>
+                {
+                    var isCompleted = completedAtByLesson.TryGetValue(
+                        lesson.Id, out var completedAt);
+                    return new LessonProgressDto(
+                        lesson.Id,
+                        lesson.Title,
+                        lesson.Order,
+                        isCompleted,
+                        isCompleted ? completedAt : null);
+                })
+                .ToArray();
+            var completed = moduleLessons.Count(lesson => lesson.IsCompleted);
+            return new ModuleProgressDto(
+                module.Id, module.Title, completed, module.TotalLessons,
+                Percentage(completed, module.TotalLessons), moduleLessons);
+        }).ToArray();
+        var totalCompleted = moduleProgress.Sum(module => module.CompletedLessons);
+        var totalLessons = modules.Sum(module => module.TotalLessons);
+        return new CourseProgressDto(
+            courseId, totalCompleted, totalLessons,
+            Percentage(totalCompleted, totalLessons), moduleProgress);
+    }
+
+    private Task<List<ModuleLessonCount>> GetModuleLessonCountsAsync(Guid courseId, CancellationToken ct) =>
+        dbContext.Modules.AsNoTracking()
+            .Where(module => module.CourseId == courseId && module.Status == ModuleStatus.Published)
+            .OrderBy(module => module.Order)
+            .ThenBy(module => module.Id)
+            .Select(module => new ModuleLessonCount(
+                module.Id, module.Title,
+                module.Lessons.Count(lesson => lesson.Status == LessonStatus.Published)))
+            .ToListAsync(ct);
+
+    private static decimal Percentage(int completed, int total) =>
+        total == 0 ? 0 : Math.Round(completed * 100m / total, 2);
+
+    private bool TryGetCurrentUserId(out Guid userId)
+    {
+        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        return Guid.TryParse(raw, out userId);
+    }
+
+    private sealed record ModuleLessonCount(Guid Id, string Title, int TotalLessons);
+}

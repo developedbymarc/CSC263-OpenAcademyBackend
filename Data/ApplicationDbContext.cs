@@ -28,6 +28,7 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
     public DbSet<Course> Courses { get; set; }
     public DbSet<Module> Modules { get; set; }
     public DbSet<Lesson> Lessons { get; set; }
+    public DbSet<LessonCompletion> LessonCompletions { get; set; }
     public DbSet<LessonAsset> LessonAssets { get; set; }
     public DbSet<Enrollment> Enrollments { get; set; }
     public DbSet<Quiz> Quizzes { get; set; }
@@ -174,6 +175,19 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
             b.ToTable(t => t.HasCheckConstraint("CK_Lessons_Order_NonNegative", "\"Order\" >= 0"));
         });
 
+        builder.Entity<LessonCompletion>(b =>
+        {
+            b.HasKey(completion => new { completion.StudentId, completion.LessonId });
+            b.Property(completion => completion.CompletedAt).HasDefaultValueSql("now()");
+            b.HasOne(completion => completion.Lesson).WithMany()
+                .HasForeignKey(completion => completion.LessonId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasOne<StudentProfile>().WithMany()
+                .HasForeignKey(completion => completion.StudentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(completion => completion.LessonId);
+        });
+
         builder.Entity<LessonAsset>(b =>
         {
             b.Property(a => a.Id).ValueGeneratedNever();
@@ -220,7 +234,10 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
             b.Property(q => q.PassingPercentage).HasDefaultValue(100);
             b.HasOne(q => q.Course).WithMany(c => c.Quizzes)
                 .HasForeignKey(q => q.CourseId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(q => q.Module).WithMany(m => m.Quizzes)
+                .HasForeignKey(q => q.ModuleId).OnDelete(DeleteBehavior.Cascade);
             b.HasIndex(q => q.CourseId);
+            b.HasIndex(q => q.ModuleId);
             b.ToTable(t => t.HasCheckConstraint("CK_Quizzes_PassingPercentage", "\"PassingPercentage\" >= 0 AND \"PassingPercentage\" <= 100"));
         });
 

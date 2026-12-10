@@ -19,4 +19,5 @@ public class Module : ITimestamped
     public DateTimeOffset UpdatedAt { get; set; }
 
     public ICollection<Lesson> Lessons { get; } = new List<Lesson>();
+    public ICollection<Quiz> Quizzes { get; } = new List<Quiz>();
 }

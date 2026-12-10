@@ -11,43 +11,29 @@ using OpenAcademy.Responses;
 namespace OpenAcademy.Controllers;
 
 [ApiController]
-[Route("Quizzes/{quizId:guid}")]
+[Route("Courses/{courseId:guid}/Modules/{moduleId:guid}/Quizzes/{quizId:guid}")]
 public sealed class QuizAttemptsController(ApplicationDbContext dbContext) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
     public async Task<ActionResult<ApiResponse<QuizDto>>> Get(
-        Guid quizId, CancellationToken ct)
+        Guid courseId, Guid moduleId, Guid quizId, CancellationToken ct)
     {
         var quiz = await dbContext.Quizzes.AsNoTracking()
             .Include(q => q.Questions).ThenInclude(question => question.Options)
-            .FirstOrDefaultAsync(q => q.Id == quizId, ct);
+            .FirstOrDefaultAsync(q =>
+                q.Id == quizId && q.CourseId == courseId && q.ModuleId == moduleId, ct);
         if (quiz is null)
             return NotFound(ApiResponse<QuizDto>.Failed("The quiz was not found.", "QUIZ_NOT_FOUND"));
 
-        var dto = new QuizDto(
-            quiz.Id,
-            quiz.CourseId,
-            quiz.Title,
-            quiz.Description,
-            quiz.PassingPercentage,
-            quiz.Questions.OrderBy(q => q.Order).ThenBy(q => q.Id)
-                .Select(question => new QuizQuestionDto(
-                    question.Id,
-                    question.Text,
-                    question.Order,
-                    question.Options.OrderBy(o => o.Id)
-                        .Select(option => new QuizOptionDto(option.Id, option.Text))
-                        .ToArray()))
-                .ToArray());
-        return Ok(ApiResponse<QuizDto>.Succeeded(dto));
+        return Ok(ApiResponse<QuizDto>.Succeeded(QuizController.ToDto(quiz)));
     }
 
     [HttpPost("attempts")]
     [Authorize(Roles = RoleNames.Student)]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
     public async Task<ActionResult<ApiResponse<QuizAttemptDto>>> Submit(
-        Guid quizId, [FromBody] SubmitQuizRequest request, CancellationToken ct)
+        Guid courseId, Guid moduleId, Guid quizId, [FromBody] SubmitQuizRequest request, CancellationToken ct)
     {
         if (!TryGetCurrentUserId(out var studentId))
             return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Failed(message: "Forbidden"));
@@ -59,7 +45,8 @@ public sealed class QuizAttemptsController(ApplicationDbContext dbContext) : Con
 
         var quiz = await dbContext.Quizzes
             .Include(q => q.Questions).ThenInclude(question => question.Options)
-            .FirstOrDefaultAsync(q => q.Id == quizId, ct);
+            .FirstOrDefaultAsync(q =>
+                q.Id == quizId && q.CourseId == courseId && q.ModuleId == moduleId, ct);
         if (quiz is null)
             return NotFound(ApiResponse<QuizAttemptDto>.Failed("The quiz was not found.", "QUIZ_NOT_FOUND"));
 
@@ -132,13 +119,21 @@ public sealed class QuizAttemptsController(ApplicationDbContext dbContext) : Con
     [Authorize(Roles = RoleNames.Student)]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<QuizAttemptDto>>>> MyAttempts(
-        Guid quizId, CancellationToken ct)
+        Guid courseId, Guid moduleId, Guid quizId, CancellationToken ct)
     {
         if (!TryGetCurrentUserId(out var studentId))
             return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Failed(message: "Forbidden"));
 
+        var quizExists = await dbContext.Quizzes.AsNoTracking()
+            .AnyAsync(quiz => quiz.Id == quizId
+                && quiz.CourseId == courseId && quiz.ModuleId == moduleId, ct);
+        if (!quizExists)
+            return NotFound(ApiResponse<IReadOnlyList<QuizAttemptDto>>.Failed(
+                "The quiz was not found.", "QUIZ_NOT_FOUND"));
+
         var attempts = await dbContext.QuizAttempts.AsNoTracking()
-            .Where(attempt => attempt.QuizId == quizId && attempt.StudentId == studentId)
+            .Where(attempt => attempt.QuizId == quizId && attempt.StudentId == studentId
+                && attempt.Quiz.CourseId == courseId && attempt.Quiz.ModuleId == moduleId)
             .Include(attempt => attempt.Answers)
             .OrderByDescending(attempt => attempt.SubmittedAt)
             .ThenBy(attempt => attempt.Id)

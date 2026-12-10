@@ -198,8 +198,10 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                     .Where(q => q.Id == id)
                     .Select(q => new Facts(
                         q.Course.InstructorId,
-                        q.Course.Status == CourseStatus.ModerationHold,
-                        q.Course.Status == CourseStatus.Published,
+                        q.Course.Status == CourseStatus.ModerationHold
+                            || q.Module.Status == ModuleStatus.ModerationHold,
+                        q.Course.Status == CourseStatus.Published
+                            && q.Module.Status == ModuleStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == q.CourseId && e.StudentId == userId
                             && e.Status == EnrollmentStatus.Active),
                         db.Enrollments.Any(e => e.CourseId == q.CourseId
