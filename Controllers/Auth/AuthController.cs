@@ -49,7 +49,7 @@ public class AuthController : ControllerBase
 
     // local constants
     private const string ControllerName = "auth";
-    private const string ResetPasswordPath = "/reset-passw";
+    private const string ResetPasswordPath = "auth/reset-passw";
     private const string SignInPath = "/login";
 
     public AuthController(
@@ -564,9 +564,13 @@ public class AuthController : ControllerBase
         {
             var token = await _userManager.GeneratePasswordResetTokenAsync(user);
             var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token));
-            var escapedUserId = Uri.EscapeDataString(user.Id.ToString());
-            var link =
-                $"{_frontendOptions.Origin}/api/{ResetPasswordPath}?token={encodedToken}&userId={escapedUserId}";
+            var link = QueryHelpers.AddQueryString(
+                $"{_frontendOptions.Origin}/{ResetPasswordPath}",
+                new Dictionary<string, string?>
+                {
+                    ["token"] = encodedToken,
+                    ["userId"] = user.Id.ToString()
+                });
 
             await _emailService.SendTemplatedEmailAsync(
                 EEmailTemplate.ResetPassword, new { first_name = user.FirstName, link }, user.Email!);
