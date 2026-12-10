@@ -82,7 +82,7 @@ public class RootController : ControllerBase
 
     // TODO: Invite instead of provisioning a role.
     //       Or provision a role and make them reset the password
-    
+
     [HttpGet("admins")]
     public async Task<ActionResult<ApiResponse<IEnumerable<GetAllAdminsDto>>>> GetAllAdmins()
     {
@@ -188,7 +188,7 @@ public class RootController : ControllerBase
                 details: failure.ToDetails())
             );
         }
-        
+
         var resetPasswdToken = await _userManager.GeneratePasswordResetTokenAsync(createdAdmin!);
         var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(resetPasswdToken));
         var escapedUserId = Uri.EscapeDataString(createdAdmin!.Id.ToString());
@@ -202,7 +202,7 @@ public class RootController : ControllerBase
                 new
                 {
                     first_name = createdAdmin!.FirstName,
-                    role = RoleNames.Moderator,
+                    role = RoleNames.Admin,
                     accept_link = acceptLink
                 },
                 createdAdmin.Email!);
