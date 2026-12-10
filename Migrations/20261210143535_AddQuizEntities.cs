@@ -11,14 +11,6 @@ namespace OpenAcademy.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<string>(
-                name: "NormalizedName",
-                table: "Categories",
-                type: "character varying(128)",
-                maxLength: 128,
-                nullable: false,
-                defaultValue: "");
-
             migrationBuilder.CreateTable(
                 name: "Quizzes",
                 columns: table => new
@@ -201,10 +193,6 @@ namespace OpenAcademy.Migrations
 
             migrationBuilder.DropTable(
                 name: "Quizzes");
-
-            migrationBuilder.DropColumn(
-                name: "NormalizedName",
-                table: "Categories");
         }
     }
 }
