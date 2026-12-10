@@ -30,6 +30,11 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
     public DbSet<Lesson> Lessons { get; set; }
     public DbSet<LessonAsset> LessonAssets { get; set; }
     public DbSet<Enrollment> Enrollments { get; set; }
+    public DbSet<Quiz> Quizzes { get; set; }
+    public DbSet<QuizQuestion> QuizQuestions { get; set; }
+    public DbSet<QuizOption> QuizOptions { get; set; }
+    public DbSet<QuizAttempt> QuizAttempts { get; set; }
+    public DbSet<QuizAnswer> QuizAnswers { get; set; }
     public DbSet<Category> Categories { get; set; }
     public DbSet<Report> Reports { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
@@ -207,6 +212,60 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
                 .OnDelete(DeleteBehavior.Restrict);
 
             b.HasIndex(e => e.CourseId); // "who is enrolled in this course" / enrollment counts
+        });
+
+        builder.Entity<Quiz>(b =>
+        {
+            b.Property(q => q.Id).ValueGeneratedNever();
+            b.Property(q => q.PassingPercentage).HasDefaultValue(100);
+            b.HasOne(q => q.Course).WithMany(c => c.Quizzes)
+                .HasForeignKey(q => q.CourseId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(q => q.CourseId);
+            b.ToTable(t => t.HasCheckConstraint("CK_Quizzes_PassingPercentage", "\"PassingPercentage\" >= 0 AND \"PassingPercentage\" <= 100"));
+        });
+
+        builder.Entity<QuizQuestion>(b =>
+        {
+            b.Property(q => q.Id).ValueGeneratedNever();
+            b.HasOne(q => q.Quiz).WithMany(quiz => quiz.Questions)
+                .HasForeignKey(q => q.QuizId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(q => new { q.QuizId, q.Order });
+            b.ToTable(t => t.HasCheckConstraint("CK_QuizQuestions_Order_NonNegative", "\"Order\" >= 0"));
+        });
+
+        builder.Entity<QuizOption>(b =>
+        {
+            b.Property(o => o.Id).ValueGeneratedNever();
+            b.HasOne(o => o.Question).WithMany(q => q.Options)
+                .HasForeignKey(o => o.QuestionId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(o => o.QuestionId);
+        });
+
+        builder.Entity<QuizAttempt>(b =>
+        {
+            b.Property(a => a.Id).ValueGeneratedNever();
+            b.Property(a => a.SubmittedAt).HasDefaultValueSql("now()");
+            b.HasOne(a => a.Quiz).WithMany(q => q.Attempts)
+                .HasForeignKey(a => a.QuizId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(a => a.StudentProfile).WithMany(p => p.QuizAttempts)
+                .HasForeignKey(a => a.StudentId).OnDelete(DeleteBehavior.Cascade);
+            b.HasIndex(a => new { a.QuizId, a.StudentId });
+            b.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_QuizAttempts_Percentage", "\"Percentage\" >= 0 AND \"Percentage\" <= 100");
+                t.HasCheckConstraint("CK_QuizAttempts_Scores", "\"Score\" >= 0 AND \"Score\" <= \"TotalQuestions\"");
+            });
+        });
+
+        builder.Entity<QuizAnswer>(b =>
+        {
+            b.HasKey(a => new { a.AttemptId, a.QuestionId });
+            b.HasOne(a => a.Attempt).WithMany(attempt => attempt.Answers)
+                .HasForeignKey(a => a.AttemptId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(a => a.Question).WithMany()
+                .HasForeignKey(a => a.QuestionId).OnDelete(DeleteBehavior.Restrict);
+            b.HasOne(a => a.SelectedOption).WithMany()
+                .HasForeignKey(a => a.SelectedOptionId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 
