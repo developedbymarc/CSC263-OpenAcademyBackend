@@ -32,7 +32,7 @@ namespace OpenAcademy.Authorization;
 //   Enrollment    CourseId, StudentId, Status                  (DbSet: Enrollments)
 // ---------------------------------------------------------------------------------------------
 
-public enum CourseResourceKind { Course, Module, Lesson, Asset }
+public enum CourseResourceKind { Course, Module, Lesson, Asset, Quiz }
 
 /// <summary>A reference to anything that lives under a course.</summary>
 public readonly record struct CourseResource(CourseResourceKind Kind, Guid Id);
@@ -178,6 +178,17 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
+            case CourseResourceKind.Quiz:
+                return await db.Quizzes.AsNoTracking()
+                    .Where(q => q.Id == id)
+                    .Select(q => new Facts(
+                        q.Course.InstructorId,
+                        q.Course.Status == CourseStatus.ModerationHold,
+                        q.Course.Status == CourseStatus.Published,
+                        db.Enrollments.Any(e => e.CourseId == q.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active)))
+                    .SingleOrDefaultAsync(ct);
+
             default:
                 return null;
         }
@@ -191,6 +202,7 @@ internal static class CourseRouteResolver
     // Most specific first. The first key that is present decides; less specific keys are ignored.
     private static readonly (string Key, CourseResourceKind Kind)[] Keys =
     [
+        ("quizId",   CourseResourceKind.Quiz),
         ("assetId",  CourseResourceKind.Asset),
         ("lessonId", CourseResourceKind.Lesson),
         ("moduleId", CourseResourceKind.Module),

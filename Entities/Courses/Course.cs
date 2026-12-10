@@ -24,4 +24,5 @@ public class Course : ITimestamped
     public ICollection<Category> Categories { get; } = new List<Category>();
     public ICollection<Module> Modules { get; } = new List<Module>();
     public ICollection<Enrollment> Enrollments { get; } = new List<Enrollment>();
+    public ICollection<Quiz> Quizzes { get; } = new List<Quiz>();
 }

@@ -12,4 +12,5 @@ public class StudentProfile
     public DateTimeOffset CreatedAt { get; set; }
 
     public ICollection<Enrollment> Enrollments { get; } = new List<Enrollment>();
+    public ICollection<QuizAttempt> QuizAttempts { get; } = new List<QuizAttempt>();
 }
