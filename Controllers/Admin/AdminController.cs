@@ -432,13 +432,16 @@ public class AdminController : ControllerBase
         var auditQuery = _dbContext.AuditLogs.AsNoTracking()
             .Where(item => item.Timestamp >= reportFrom && item.Timestamp <= reportTo);
         var auditEvents = await auditQuery.CountAsync(ct);
-        var activityByAction = await auditQuery
+        var activityCounts = await auditQuery
             .GroupBy(item => item.Action)
-            .Select(group => new AdminCountDto(group.Key, group.Count()))
-            .OrderByDescending(item => item.Count)
-            .ThenBy(item => item.Name)
-            .Take(20)
+            .Select(group => new { Action = group.Key, Count = group.Count() })
             .ToListAsync(ct);
+        var activityByAction = activityCounts
+            .OrderByDescending(item => item.Count)
+            .ThenBy(item => item.Action)
+            .Take(20)
+            .Select(item => new AdminCountDto(item.Action, item.Count))
+            .ToArray();
         var recentActivity = await auditQuery
             .OrderByDescending(item => item.Timestamp)
             .ThenByDescending(item => item.Id)

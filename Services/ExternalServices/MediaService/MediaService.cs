@@ -124,8 +124,9 @@ public sealed class MediaService(
             webp.Position = 0;
 
             var key = keyWithoutExtension + ".webp";
+            var sizeBytes = webp.Length;
             await PutAsync(bucket, key, webp, "image/webp", publicRead, ct);
-            return new StoredMedia(key, "image/webp", webp.Length, null);
+            return new StoredMedia(key, "image/webp", sizeBytes, null);
         }
         catch (MagickResourceLimitErrorException ex)
         {
@@ -187,10 +188,11 @@ public sealed class MediaService(
 
             await using var output = File.OpenRead(outPath);
             var key = keyWithoutExtension + ".mp4";
+            var sizeBytes = output.Length;
             await PutAsync(_s3.BucketName, key, output, "video/mp4", publicRead: false, ct);
 
             var seconds = (int)Math.Ceiling(await ProbeAsync(outPath, ct));
-            return new StoredMedia(key, "video/mp4", output.Length, seconds);
+            return new StoredMedia(key, "video/mp4", sizeBytes, seconds);
         }
         finally
         {
