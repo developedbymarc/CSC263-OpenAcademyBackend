@@ -48,7 +48,7 @@ public class AuthController : ControllerBase
     private readonly LinkGenerator _linkGenerator;
 
     // local constants
-    private const string ControllerName = "Auth";
+    private const string ControllerName = "auth";
     private const string ResetPasswordPath = "/reset-passw";
     private const string SignInPath = "/login";
 
@@ -691,7 +691,7 @@ public class AuthController : ControllerBase
             return BadRequest(ApiResponse.Failed(message: ""));
         }
 
-        var result = await _userManager.ConfirmEmailAsync(user, Uri.UnescapeDataString(dto.Token));
+        var result = await _userManager.ConfirmEmailAsync(user, dto.Token);
         if (!result.Succeeded)
         {
             return BadRequest(ApiResponse.Failed(message: "Email"));
@@ -708,16 +708,15 @@ public class AuthController : ControllerBase
         var link = _linkGenerator.GetUriByAction(
             httpContext: HttpContext,
             action: nameof(ConfirmEmail),
-            controller: AuthController.ControllerName,
-            values: new EmailConfirmationDto(user.Id.ToString(), Uri.EscapeDataString(token)),
-            scheme: Request.Scheme
+            controller: ControllerName,
+            values: new EmailConfirmationDto(user.Id.ToString(), token),
+            scheme: Request.Scheme,
+            host: Request.Host,
+            pathBase: PathString.Empty
         );
 
         if (link is null)
             throw new InvalidOperationException("Could not generate the email confirmation link.");
-
-        // FIXME: later
-        link = link.Replace("api:8080", "app.ro3society.com/api", StringComparison.Ordinal);
 
         await _emailService.SendTemplatedEmailAsync(
             EEmailTemplate.EmailConfirmation,

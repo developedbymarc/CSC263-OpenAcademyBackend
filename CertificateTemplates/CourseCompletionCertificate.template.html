@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Certificate of Completion</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; padding: 2rem; background: #f3f4f6; color: #172033; font-family: Georgia, "Times New Roman", serif; }
+    .certificate { box-sizing: border-box; max-width: 900px; margin: 2rem auto; padding: 4rem 3rem; border: 12px double #b08d35; background: #fff; text-align: center; }
+    .eyebrow { color: #80651f; font: 600 0.9rem Arial, sans-serif; letter-spacing: 0.2em; text-transform: uppercase; }
+    h1 { margin: 1.5rem 0; font-size: 2.8rem; }
+    .student { margin: 2rem 0 1rem; color: #80651f; font-size: 2.2rem; }
+    .course { font-size: 1.5rem; font-weight: 700; }
+    .details { margin-top: 3rem; color: #4b5563; font: 0.95rem Arial, sans-serif; }
+    @media print { body { padding: 0; background: #fff; } .certificate { margin: 0 auto; } }
+  </style>
+</head>
+<body>
+  <main class="certificate">
+    <p class="eyebrow">OpenAcademy</p>
+    <h1>Certificate of Completion</h1>
+    <p>This certificate is presented to</p>
+    <p class="student">{{ student_name }}</p>
+    <p>for successfully completing</p>
+    <p class="course">{{ course_title }}</p>
+    <div class="details">
+      <p>Completed {{ completed_date }}</p>
+      <p>Instructor: {{ instructor_name }}</p>
+    </div>
+  </main>
+</body>
+</html>

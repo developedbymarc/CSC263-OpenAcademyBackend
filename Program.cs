@@ -19,6 +19,7 @@ using OpenAcademy.Entities.Users;
 using OpenAcademy.Filters;
 using OpenAcademy.Responses;
 using OpenAcademy.Services.ApplicationServices.EmailTemplateStore;
+using OpenAcademy.Services.ApplicationServices.CertificateTemplateStore;
 using OpenAcademy.Services.ApplicationServices.ModerationService;
 using OpenAcademy.Services.ApplicationServices.TokenService;
 using OpenAcademy.Services.ExternalServices.EmailService;
@@ -214,6 +215,7 @@ builder.Services.AddOpenApi();
 // My Services
 builder.Services.AddScoped<RootUserBootstrapper>();
 builder.Services.AddScoped<ModerationService>();
+builder.Services.AddSingleton<CourseCertificateTemplateStore>();
 builder.Services.AddScoped<AbstractRefreshTokenService, RefreshTokenService>();
 builder.Services.AddSingleton<AbstractAccessTokenService, AccessTokenService>();
 builder.Services.AddSingleton<EmailTemplateStore>();

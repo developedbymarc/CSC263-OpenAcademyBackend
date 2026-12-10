@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="EmailTemplates\**\*.template.html" LogicalName="templates/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="CertificateTemplates\**\*.template.html" LogicalName="certificates/%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

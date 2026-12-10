@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -7,12 +8,15 @@ using OpenAcademy.Data;
 using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
+using OpenAcademy.Services.ApplicationServices.CertificateTemplateStore;
 
 namespace OpenAcademy.Controllers;
 
 [ApiController]
 [Route("Courses/{courseId:guid}/Progress")]
-public sealed class CourseProgressController(ApplicationDbContext dbContext) : ControllerBase
+public sealed class CourseProgressController(
+    ApplicationDbContext dbContext,
+    CourseCertificateTemplateStore certificateTemplateStore) : ControllerBase
 {
     [HttpPost("~/Courses/{courseId:guid}/Modules/{moduleId:guid}/Lessons/{lessonId:guid}/completion")]
     [Authorize(Roles = RoleNames.Student)]
@@ -64,6 +68,60 @@ public sealed class CourseProgressController(ApplicationDbContext dbContext) : C
                 "The course was not found.", "COURSE_NOT_FOUND"));
 
         return Ok(ApiResponse<CourseProgressDto>.Succeeded(progress));
+    }
+
+    [HttpGet("Certificate")]
+    [Authorize(Roles = RoleNames.Student)]
+    [Authorize(Policy = PolicyNames.CanReadCourseContent)]
+    [Produces("text/html")]
+    public async Task<IActionResult> Certificate(Guid courseId, CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(out var studentId))
+            return Forbid();
+
+        var course = await dbContext.Courses.AsNoTracking()
+            .Where(item => item.Id == courseId)
+            .Select(item => new
+            {
+                item.Title,
+                InstructorName = item.InstructorProfile.User.FirstName + " "
+                    + item.InstructorProfile.User.LastName
+            })
+            .SingleOrDefaultAsync(ct);
+        if (course is null)
+            return NotFound(ApiResponse.Failed("The course was not found.", "COURSE_NOT_FOUND"));
+
+        var progress = await GetProgressAsync(courseId, studentId, ct);
+        if (progress is null || progress.TotalLessons == 0
+            || progress.CompletedLessons != progress.TotalLessons)
+            return Conflict(ApiResponse.Failed(
+                "Complete all published course lessons before requesting a certificate.",
+                "COURSE_NOT_COMPLETED"));
+
+        var studentName = await dbContext.Users.AsNoTracking()
+            .Where(user => user.Id == studentId)
+            .Select(user => user.FirstName + " " + user.LastName)
+            .SingleOrDefaultAsync(ct);
+        if (studentName is null)
+            return Forbid();
+
+        var completedAt = await dbContext.LessonCompletions.AsNoTracking()
+            .Where(completion => completion.StudentId == studentId
+                && completion.Lesson.Module.CourseId == courseId
+                && completion.Lesson.Module.Status == ModuleStatus.Published
+                && completion.Lesson.Status == LessonStatus.Published)
+            .Select(completion => (DateTimeOffset?)completion.CompletedAt)
+            .MaxAsync(ct);
+        if (completedAt is null)
+            return Conflict(ApiResponse.Failed(
+                "The completion record could not be found.", "COURSE_COMPLETION_MISSING"));
+
+        var html = certificateTemplateStore.Render(new CourseCertificateData(
+            studentName,
+            course.Title,
+            course.InstructorName,
+            completedAt.Value.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)));
+        return Content(html, "text/html; charset=utf-8");
     }
 
     [HttpGet("Students")]
