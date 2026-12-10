@@ -19,7 +19,7 @@ namespace OpenAcademy.Migrations
 
             migrationBuilder.Sql("""
                 INSERT INTO "Modules" ("Id", "CourseId", "Title", "Description", "Order", "Status", "CreatedAt", "UpdatedAt")
-                SELECT gen_random_uuid(), q."CourseId", 'Imported quizzes', 'Module created to hold quizzes created before module association.', COALESCE(MAX(m."Order"), -1) + 1, 'Published', now(), now()
+                SELECT gen_random_uuid(), q."CourseId", 'Imported quizzes', 'Module created to hold quizzes created before module association.', COALESCE(MAX(m."Order"), -1) + 1, 1, now(), now()
                 FROM "Quizzes" q
                 LEFT JOIN "Modules" m ON m."CourseId" = q."CourseId"
                 GROUP BY q."CourseId"
