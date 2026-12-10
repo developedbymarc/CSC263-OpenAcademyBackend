@@ -7,6 +7,7 @@ using OpenAcademy.Data;
 using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
+using OpenAcademy.Services.ApplicationServices.ModerationService;
 
 namespace OpenAcademy.Controllers;
 
@@ -14,7 +15,8 @@ namespace OpenAcademy.Controllers;
 [Route("Courses/{courseId:guid}/Modules")]
 public sealed class ModuleController(
     ApplicationDbContext dbContext,
-    ICourseAccess courseAccess) : ControllerBase
+    ICourseAccess courseAccess,
+    ModerationService moderationService) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
@@ -23,7 +25,7 @@ public sealed class ModuleController(
     {
         var modules = await dbContext.Modules.AsNoTracking()
             .Where(module => module.CourseId == courseId)
-            .Include(module => module.Quizzes)
+            .Include(module => module.Quizzes.Where(quiz => quiz.Status == QuizStatus.Published))
             .OrderBy(module => module.Order)
             .ThenBy(module => module.Id)
             .ToListAsync(ct);
@@ -45,7 +47,7 @@ public sealed class ModuleController(
         Guid courseId, Guid moduleId, CancellationToken ct)
     {
         var module = await dbContext.Modules.AsNoTracking()
-            .Include(module => module.Quizzes)
+            .Include(module => module.Quizzes.Where(quiz => quiz.Status == QuizStatus.Published))
             .FirstOrDefaultAsync(module => module.Id == moduleId && module.CourseId == courseId, ct);
         if (module is null)
             return NotFound(ApiResponse<ModuleDto>.Failed("The module was not found.", "MODULE_NOT_FOUND"));
@@ -74,6 +76,9 @@ public sealed class ModuleController(
             Order = request.Order,
             Status = ModuleStatus.Published
         };
+        if (await moderationService.ScanAndFlagAsync([module.Title, module.Description],
+                "Module", module.Id.ToString(), ct))
+            module.Status = ModuleStatus.ModerationHold;
         dbContext.Modules.Add(module);
         await dbContext.SaveChangesAsync(ct);
 

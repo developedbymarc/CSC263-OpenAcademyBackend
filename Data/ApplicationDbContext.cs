@@ -38,6 +38,9 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
     public DbSet<QuizAnswer> QuizAnswers { get; set; }
     public DbSet<Category> Categories { get; set; }
     public DbSet<Report> Reports { get; set; }
+    public DbSet<BannedWord> BannedWords { get; set; }
+    public DbSet<ModeratorAlert> ModeratorAlerts { get; set; }
+    public DbSet<AdminModerationAlert> AdminModerationAlerts { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
 
     // Convention used below:
@@ -232,6 +235,9 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
         {
             b.Property(q => q.Id).ValueGeneratedNever();
             b.Property(q => q.PassingPercentage).HasDefaultValue(100);
+            b.Property(q => q.Status).HasConversion<string>().HasMaxLength(32)
+                .HasSentinel(QuizStatus.Published)
+                .HasDefaultValue(QuizStatus.Published);
             b.HasOne(q => q.Course).WithMany(c => c.Quizzes)
                 .HasForeignKey(q => q.CourseId).OnDelete(DeleteBehavior.Cascade);
             b.HasOne(q => q.Module).WithMany(m => m.Quizzes)
@@ -293,6 +299,7 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
         builder.Entity<Report>(b =>
         {
             // Id is a long -> identity column by convention.
+            b.Property(r => r.Version).IsConcurrencyToken();
             b.Property(r => r.Reason).HasConversion<string>().HasMaxLength(32);
             b.Property(r => r.ClosureReason).HasConversion<string>().HasMaxLength(32);
 
@@ -316,6 +323,31 @@ public sealed class ApplicationDbContext : IdentityDbContext<ApplicationUser, Ap
                 "CK_Reports_ClosureColumnsTogether",
                 "(\"ClosedAt\" IS NULL AND \"ClosedById\" IS NULL AND \"ClosureReason\" IS NULL) OR " +
                 "(\"ClosedAt\" IS NOT NULL AND \"ClosedById\" IS NOT NULL AND \"ClosureReason\" IS NOT NULL)"));
+        });
+
+        builder.Entity<BannedWord>(b =>
+        {
+            b.HasIndex(word => word.NormalizedWord).IsUnique();
+        });
+
+        builder.Entity<ModeratorAlert>(b =>
+        {
+            b.HasOne(alert => alert.Report).WithMany()
+                .HasForeignKey(alert => alert.ReportId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(alert => alert.Moderator).WithMany()
+                .HasForeignKey(alert => alert.ModeratorId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(alert => new { alert.ModeratorId, alert.ReadAt, alert.CreatedAt });
+            b.HasIndex(alert => new { alert.ReportId, alert.ModeratorId }).IsUnique();
+        });
+
+        builder.Entity<AdminModerationAlert>(b =>
+        {
+            b.HasOne(alert => alert.Report).WithMany()
+                .HasForeignKey(alert => alert.ReportId).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne(alert => alert.Admin).WithMany()
+                .HasForeignKey(alert => alert.AdminId).OnDelete(DeleteBehavior.Restrict);
+            b.HasIndex(alert => new { alert.AdminId, alert.ReadAt, alert.CreatedAt });
+            b.HasIndex(alert => new { alert.ReportId, alert.AdminId }).IsUnique();
         });
     }
 

@@ -199,9 +199,11 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                     .Select(q => new Facts(
                         q.Course.InstructorId,
                         q.Course.Status == CourseStatus.ModerationHold
-                            || q.Module.Status == ModuleStatus.ModerationHold,
+                            || q.Module.Status == ModuleStatus.ModerationHold
+                            || q.Status == QuizStatus.ModerationHold,
                         q.Course.Status == CourseStatus.Published
-                            && q.Module.Status == ModuleStatus.Published,
+                            && q.Module.Status == ModuleStatus.Published
+                            && q.Status == QuizStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == q.CourseId && e.StudentId == userId
                             && e.Status == EnrollmentStatus.Active),
                         db.Enrollments.Any(e => e.CourseId == q.CourseId

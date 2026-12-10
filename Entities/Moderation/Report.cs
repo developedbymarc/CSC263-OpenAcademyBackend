@@ -7,6 +7,7 @@ namespace OpenAcademy.Entities.Moderation;
 public class Report : ITimestamped
 {
     public long Id { get; set; }
+    public int Version { get; set; }
 
     /// <summary>
     /// The user who filed the report. <c>null</c> = raised by the automated scan.

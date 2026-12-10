@@ -7,6 +7,7 @@ using OpenAcademy.Data;
 using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
+using OpenAcademy.Services.ApplicationServices.ModerationService;
 
 namespace OpenAcademy.Controllers;
 
@@ -14,7 +15,8 @@ namespace OpenAcademy.Controllers;
 [Route("Courses/{courseId:guid}/Modules/{moduleId:guid}/Lessons")]
 public sealed class LessonController(
     ApplicationDbContext dbContext,
-    ICourseAccess courseAccess) : ControllerBase
+    ICourseAccess courseAccess,
+    ModerationService moderationService) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = PolicyNames.CanReadCourseContent)]
@@ -83,6 +85,10 @@ public sealed class LessonController(
             Order = request.Order,
             Status = LessonStatus.Published
         };
+        if (await moderationService.ScanAndFlagAsync(
+                [lesson.Title, lesson.Description, lesson.Content],
+                "Lesson", lesson.Id.ToString(), ct))
+            lesson.Status = LessonStatus.ModerationHold;
         dbContext.Lessons.Add(lesson);
         await dbContext.SaveChangesAsync(ct);
 

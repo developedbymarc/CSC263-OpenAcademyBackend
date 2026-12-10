@@ -28,6 +28,13 @@ public enum LessonStatus
     ModerationHold = 2,
 }
 
+public enum QuizStatus
+{
+    Draft = 0,
+    Published = 1,
+    ModerationHold = 2,
+}
+
 public enum EnrollmentStatus
 {
     Active = 0,

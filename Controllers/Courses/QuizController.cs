@@ -4,14 +4,18 @@ using Microsoft.EntityFrameworkCore;
 using OpenAcademy.Authorization;
 using OpenAcademy.Constants;
 using OpenAcademy.Data;
+using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
+using OpenAcademy.Services.ApplicationServices.ModerationService;
 
 namespace OpenAcademy.Controllers;
 
 [ApiController]
 [Route("Courses/{courseId:guid}/Modules/{moduleId:guid}/Quizzes")]
-public sealed class QuizController(ApplicationDbContext dbContext) : ControllerBase
+public sealed class QuizController(
+    ApplicationDbContext dbContext,
+    ModerationService moderationService) : ControllerBase
 {
     [HttpPost]
     [Authorize(Policy = PolicyNames.CanEditCourseContent)]
@@ -32,6 +36,7 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
             ModuleId = moduleId,
             Title = request.Title,
             Description = request.Description,
+            Status = QuizStatus.Published,
             PassingPercentage = request.PassingPercentage
         };
 
@@ -58,6 +63,13 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
             quiz.Questions.Add(question);
         }
 
+        var textInputs = new List<string?> { quiz.Title, quiz.Description };
+        textInputs.AddRange(quiz.Questions.Select(question => question.Text));
+        textInputs.AddRange(quiz.Questions.SelectMany(question => question.Options)
+            .Select(option => option.Text));
+        if (await moderationService.ScanAndFlagAsync(textInputs, "Quiz", quiz.Id.ToString(), ct))
+            quiz.Status = QuizStatus.ModerationHold;
+
         dbContext.Quizzes.Add(quiz);
         await dbContext.SaveChangesAsync(ct);
 
@@ -71,7 +83,8 @@ public sealed class QuizController(ApplicationDbContext dbContext) : ControllerB
         Guid courseId, Guid moduleId, CancellationToken ct)
     {
         var quizzes = await dbContext.Quizzes.AsNoTracking()
-            .Where(q => q.CourseId == courseId && q.ModuleId == moduleId)
+            .Where(q => q.CourseId == courseId && q.ModuleId == moduleId
+                && q.Status == QuizStatus.Published)
             .Include(q => q.Questions).ThenInclude(question => question.Options)
             .OrderBy(q => q.CreatedAt)
             .ThenBy(q => q.Id)

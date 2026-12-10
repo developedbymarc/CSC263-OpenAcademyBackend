@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using OpenAcademy.Authorization;
 using OpenAcademy.Constants;
 using OpenAcademy.Data;
+using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
 
@@ -48,6 +49,8 @@ public sealed class QuizAttemptsController(ApplicationDbContext dbContext) : Con
             .FirstOrDefaultAsync(q =>
                 q.Id == quizId && q.CourseId == courseId && q.ModuleId == moduleId, ct);
         if (quiz is null)
+            return NotFound(ApiResponse<QuizAttemptDto>.Failed("The quiz was not found.", "QUIZ_NOT_FOUND"));
+        if (quiz.Status != QuizStatus.Published)
             return NotFound(ApiResponse<QuizAttemptDto>.Failed("The quiz was not found.", "QUIZ_NOT_FOUND"));
 
         var answers = request.Answers ?? [];

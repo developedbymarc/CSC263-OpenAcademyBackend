@@ -16,6 +16,7 @@ public class Quiz : ITimestamped
     public string Title { get; set; } = null!;
     [Required, MaxLength(1024)]
     public string Description { get; set; } = null!;
+    public QuizStatus Status { get; set; } = QuizStatus.Published;
     [Range(0, 100)]
     public int PassingPercentage { get; set; }
 

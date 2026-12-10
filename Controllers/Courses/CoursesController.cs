@@ -8,6 +8,7 @@ using OpenAcademy.Data;
 using OpenAcademy.Entities;
 using OpenAcademy.Entities.Courses;
 using OpenAcademy.Responses;
+using OpenAcademy.Services.ApplicationServices.ModerationService;
 using OpenAcademy.Services.ExternalServices.MediaService;
 
 namespace OpenAcademy.Controllers;
@@ -16,7 +17,8 @@ namespace OpenAcademy.Controllers;
 [Route("[controller]")]
 public sealed class CoursesController(
     ApplicationDbContext dbContext,
-    IMediaService mediaService) : ControllerBase
+    IMediaService mediaService,
+    ModerationService moderationService) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<ApiResponse<CourseCatalogPageDto>>> Browse(
@@ -105,6 +107,10 @@ public sealed class CoursesController(
             ThumbnailBlobPath = string.Empty,
             Status = CourseStatus.Published
         };
+        if (await moderationService.ScanAndFlagAsync([course.Title, course.Description],
+                "Course", course.Id.ToString(), ct)
+            && course.Status == CourseStatus.Published)
+            course.Status = CourseStatus.ModerationHold;
         foreach (var category in categories)
             course.Categories.Add(category);
 
@@ -136,6 +142,10 @@ public sealed class CoursesController(
 
         course.Title = request.Title;
         course.Description = request.Description;
+        if (await moderationService.ScanAndFlagAsync([course.Title, course.Description],
+                "Course", course.Id.ToString(), ct)
+            && course.Status == CourseStatus.Published)
+            course.Status = CourseStatus.ModerationHold;
         course.Categories.Clear();
         foreach (var category in categories)
             course.Categories.Add(category);
