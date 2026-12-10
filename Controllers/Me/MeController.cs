@@ -154,17 +154,28 @@ public class MeController : ControllerBase
         return Ok(ApiResponse.Succeeded(message: "Profile info updated successfully."));
     }
 
-    // no explicit request size limit here for the time being.
-    // we'll just rely on the cloudflare tunnel, nginx, and kestrel limits for now.
     [HttpPut("avatar")]
     [Consumes("multipart/form-data")]
-    public async Task<ActionResult<ApiResponse>> UpdateMyAvatar([FromForm] IFormFile profileImage)
+    [RequestSizeLimit(MediaLimits.ImageCeilingBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MediaLimits.ImageCeilingBytes + 1024 * 1024)]
+    public async Task<ActionResult<ApiResponse>> UpdateMyAvatar(
+        [FromForm] IFormFile profileImage, CancellationToken ct)
     {
-        var userId = GetCurrentUserId().ToString();
+        var rawUserId = _userManager.GetUserId(User)
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue("sub");
+        if (!Guid.TryParse(rawUserId, out var userId))
+            return Forbid();
 
+        var user = await _dbContext.Users.FirstOrDefaultAsync(item => item.Id == userId, ct);
+        if (user is null)
+            return Unauthorized();
+
+        StoredMedia stored;
         try
         {
-            await _mediaService.StorePublicImageAsync($"avatar/{userId}", profileImage, HttpContext.RequestAborted);
+            stored = await _mediaService.StorePublicImageAsync(
+                $"avatar/{userId}/{Guid.NewGuid():N}", profileImage, ct);
         }
         catch (MediaRejectedException ex)
         {
@@ -175,6 +186,40 @@ public class MeController : ControllerBase
                     message: ex.Message
                 )
             );
+        }
+
+        var previousAvatarPath = user.AvatarBlobPath;
+        user.AvatarBlobPath = stored.BlobPath;
+        try
+        {
+            await _dbContext.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            try
+            {
+                await _mediaService.DeletePublicAsync(stored.BlobPath, CancellationToken.None);
+            }
+            catch (Exception cleanupException)
+            {
+                _logger.LogError(cleanupException,
+                    "Could not delete orphaned avatar image {Path}", stored.BlobPath);
+            }
+
+            throw;
+        }
+
+        if (!string.IsNullOrWhiteSpace(previousAvatarPath))
+        {
+            try
+            {
+                await _mediaService.DeletePublicAsync(previousAvatarPath, ct);
+            }
+            catch (Exception cleanupException)
+            {
+                _logger.LogWarning(cleanupException,
+                    "Could not delete replaced avatar image {Path}", previousAvatarPath);
+            }
         }
 
         return Ok(ApiResponse.Succeeded(message: "Profile image updated successfully."));

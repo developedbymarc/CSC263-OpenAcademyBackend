@@ -45,6 +45,8 @@ public sealed record CourseDto(
         course.Status);
 }
 
+public sealed record CourseThumbnailDto(Guid CourseId, string ThumbnailUrl);
+
 public sealed record EnrollmentDto(
     Guid CourseId,
     Guid StudentId,

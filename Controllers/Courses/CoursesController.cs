@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using OpenAcademy.Configuration.Options;
 using OpenAcademy.Constants;
 using OpenAcademy.Data;
 using OpenAcademy.Entities;
@@ -18,7 +19,8 @@ namespace OpenAcademy.Controllers;
 public sealed class CoursesController(
     ApplicationDbContext dbContext,
     IMediaService mediaService,
-    ModerationService moderationService) : ControllerBase
+    ModerationService moderationService,
+    ILogger<CoursesController> logger) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<ApiResponse<CourseCatalogPageDto>>> Browse(
@@ -152,6 +154,70 @@ public sealed class CoursesController(
 
         await dbContext.SaveChangesAsync(ct);
         return Ok(ApiResponse<CourseDto>.Succeeded(CourseDto.From(course)));
+    }
+
+    [HttpPut("{courseId:guid}/thumbnail")]
+    [Authorize(Policy = PolicyNames.CanEditCourseContent)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(MediaLimits.ImageCeilingBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MediaLimits.ImageCeilingBytes + 1024 * 1024)]
+    public async Task<ActionResult<ApiResponse<CourseThumbnailDto>>> UploadThumbnail(
+        Guid courseId, [FromForm] IFormFile thumbnailImage, CancellationToken ct)
+    {
+        var course = await dbContext.Courses
+            .FirstOrDefaultAsync(existing => existing.Id == courseId, ct);
+        if (course is null)
+            return NotFound(ApiResponse<CourseThumbnailDto>.Failed(
+                "The course was not found.", "COURSE_NOT_FOUND"));
+
+        StoredMedia stored;
+        try
+        {
+            stored = await mediaService.StorePublicImageAsync(
+                $"courses/{courseId}/thumbnails/{Guid.NewGuid():N}", thumbnailImage, ct);
+        }
+        catch (MediaRejectedException ex)
+        {
+            return StatusCode(ex.StatusCode,
+                ApiResponse<CourseThumbnailDto>.Failed("MEDIA_UPLOAD", ex.Message));
+        }
+
+        var previousThumbnailPath = course.ThumbnailBlobPath;
+        course.ThumbnailBlobPath = stored.BlobPath;
+        try
+        {
+            await dbContext.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            try
+            {
+                await mediaService.DeletePublicAsync(stored.BlobPath, CancellationToken.None);
+            }
+            catch (Exception cleanupException)
+            {
+                logger.LogError(cleanupException,
+                    "Could not delete orphaned course thumbnail {Path}", stored.BlobPath);
+            }
+
+            throw;
+        }
+
+        if (!string.IsNullOrWhiteSpace(previousThumbnailPath))
+        {
+            try
+            {
+                await mediaService.DeletePublicAsync(previousThumbnailPath, ct);
+            }
+            catch (Exception cleanupException)
+            {
+                logger.LogWarning(cleanupException,
+                    "Could not delete replaced course thumbnail {Path}", previousThumbnailPath);
+            }
+        }
+
+        return Ok(ApiResponse<CourseThumbnailDto>.Succeeded(
+            new CourseThumbnailDto(course.Id, mediaService.GetPublicUrl(stored.BlobPath))));
     }
 
     [HttpDelete("{courseId:guid}")]
