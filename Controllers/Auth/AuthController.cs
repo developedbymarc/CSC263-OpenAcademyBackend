@@ -713,8 +713,11 @@ public class AuthController : ControllerBase
             scheme: Request.Scheme
         );
 
+        if (link is null)
+            throw new InvalidOperationException("Could not generate the email confirmation link.");
+
         // FIXME: later
-        link.Replace("api:8080", "app.ro3society.com/api");
+        link = link.Replace("api:8080", "app.ro3society.com/api", StringComparison.Ordinal);
 
         await _emailService.SendTemplatedEmailAsync(
             EEmailTemplate.EmailConfirmation,

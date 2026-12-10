@@ -201,6 +201,8 @@ internal sealed class CourseAccess(ApplicationDbContext db) : ICourseAccess
                         q.Course.Status == CourseStatus.ModerationHold,
                         q.Course.Status == CourseStatus.Published,
                         db.Enrollments.Any(e => e.CourseId == q.CourseId && e.StudentId == userId
+                            && e.Status == EnrollmentStatus.Active),
+                        db.Enrollments.Any(e => e.CourseId == q.CourseId
                             && e.Status == EnrollmentStatus.Active)))
                     .SingleOrDefaultAsync(ct);
 
