@@ -52,7 +52,7 @@ public class AdminController : ControllerBase
 
     // local constants
     private const string ControllerName = "Admin";
-    private const string ResetPasswordPath = "reset-password";
+    private const string ResetPasswordPath = "auth/reset-passw";
 
     public AdminController(
         ApplicationDbContext dbContext,
