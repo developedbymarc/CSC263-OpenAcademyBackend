@@ -233,6 +233,8 @@ namespace OpenAcademy.Migrations
                     b.HasIndex("Name")
                         .IsUnique();
 
+                    b.HasIndex("NormalizedName");
+
                     b.HasIndex("Slug")
                         .IsUnique();
 
