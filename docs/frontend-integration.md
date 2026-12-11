@@ -149,6 +149,8 @@ All `/Admin/...` endpoints require the `Admin` role.
 | `DELETE /Admin/users/{userId}` | Soft-disables an eligible account; it does not delete user data. |
 | `GET /Admin/courses?search=&status=&instructorId=&page=1&pageSize=20` | Paginated course list with instructor, enrollment, content, and report counts. |
 | `PATCH /Admin/courses/{courseId}/status` | `{ status: "Draft" \| "Published" \| "ModerationHold", reason? }`; open moderation reports block publish/restore; active enrollments block moving a published course to Draft. |
+| `PATCH /Admin/modules/{moduleId}/status` | `{ status: "Draft" \| "Published" \| "ModerationHold", reason? }`; open reports block publishing/restoring. A module is visible only when its course is published too. |
+| `PATCH /Admin/lessons/{lessonId}/status` | `{ status: "Draft" \| "Published" \| "ModerationHold", reason? }`; open reports block publishing/restoring. A lesson is visible only when its module and course are published too. |
 | `GET /Admin/moderators`, `POST /Admin/create-moderator`, `DELETE /Admin/delete-moderator/{moderatorId}` | Existing moderator management. |
 
 Dashboard report arrays are `{ name, count }`. Recent activity is capped by the API and includes action, target, actor, and timestamp. Account deletion is intentionally a soft-disable.

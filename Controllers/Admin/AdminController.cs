@@ -362,6 +362,100 @@ public class AdminController : ControllerBase
         return Ok(ApiResponse.Succeeded("The course status was updated."));
     }
 
+    [HttpPatch("modules/{moduleId:guid}/status")]
+    public async Task<ActionResult<ApiResponse>> UpdateModuleStatus(
+        Guid moduleId,
+        [FromBody] UpdateAdminModuleStatusRequest request,
+        CancellationToken ct)
+    {
+        if (request.Status is null || !Enum.IsDefined(request.Status.Value))
+            return BadRequest(ApiResponse.Failed("A valid module status is required.", "INVALID_MODULE_STATUS"));
+        var targetStatus = request.Status.Value;
+
+        var module = await _dbContext.Modules.FirstOrDefaultAsync(item => item.Id == moduleId, ct);
+        if (module is null)
+            return NotFound(ApiResponse.Failed("The module was not found.", "MODULE_NOT_FOUND"));
+        if ((module.Status == ModuleStatus.ModerationHold
+                && targetStatus != ModuleStatus.ModerationHold)
+            || targetStatus == ModuleStatus.Published)
+        {
+            var hasOpenReports = await _dbContext.Reports.AsNoTracking().AnyAsync(report =>
+                report.ClosedAt == null
+                && report.ContentId == moduleId.ToString()
+                && report.ContentType != null
+                && report.ContentType.ToLower() == "module", ct);
+            if (hasOpenReports)
+                return Conflict(ApiResponse.Failed(
+                    "A module with open moderation reports cannot be published or restored from moderation hold.",
+                    "MODULE_HAS_OPEN_REPORTS"));
+        }
+
+        var previousStatus = module.Status;
+        module.Status = targetStatus;
+        _dbContext.AuditLogs.Add(new AuditLog
+        {
+            ActorId = GetCurrentUserId(),
+            Action = "Admin.ModuleStatusChanged",
+            TargetType = "Module",
+            TargetId = module.Id.ToString(),
+            Details = JsonSerializer.Serialize(new
+            {
+                previousStatus,
+                newStatus = targetStatus,
+                reason = request.Reason?.Trim()
+            })
+        });
+        await _dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse.Succeeded("The module status was updated."));
+    }
+
+    [HttpPatch("lessons/{lessonId:guid}/status")]
+    public async Task<ActionResult<ApiResponse>> UpdateLessonStatus(
+        Guid lessonId,
+        [FromBody] UpdateAdminLessonStatusRequest request,
+        CancellationToken ct)
+    {
+        if (request.Status is null || !Enum.IsDefined(request.Status.Value))
+            return BadRequest(ApiResponse.Failed("A valid lesson status is required.", "INVALID_LESSON_STATUS"));
+        var targetStatus = request.Status.Value;
+
+        var lesson = await _dbContext.Lessons.FirstOrDefaultAsync(item => item.Id == lessonId, ct);
+        if (lesson is null)
+            return NotFound(ApiResponse.Failed("The lesson was not found.", "LESSON_NOT_FOUND"));
+        if ((lesson.Status == LessonStatus.ModerationHold
+                && targetStatus != LessonStatus.ModerationHold)
+            || targetStatus == LessonStatus.Published)
+        {
+            var hasOpenReports = await _dbContext.Reports.AsNoTracking().AnyAsync(report =>
+                report.ClosedAt == null
+                && report.ContentId == lessonId.ToString()
+                && report.ContentType != null
+                && report.ContentType.ToLower() == "lesson", ct);
+            if (hasOpenReports)
+                return Conflict(ApiResponse.Failed(
+                    "A lesson with open moderation reports cannot be published or restored from moderation hold.",
+                    "LESSON_HAS_OPEN_REPORTS"));
+        }
+
+        var previousStatus = lesson.Status;
+        lesson.Status = targetStatus;
+        _dbContext.AuditLogs.Add(new AuditLog
+        {
+            ActorId = GetCurrentUserId(),
+            Action = "Admin.LessonStatusChanged",
+            TargetType = "Lesson",
+            TargetId = lesson.Id.ToString(),
+            Details = JsonSerializer.Serialize(new
+            {
+                previousStatus,
+                newStatus = targetStatus,
+                reason = request.Reason?.Trim()
+            })
+        });
+        await _dbContext.SaveChangesAsync(ct);
+        return Ok(ApiResponse.Succeeded("The lesson status was updated."));
+    }
+
     [HttpGet("dashboard")]
     public async Task<ActionResult<ApiResponse<AdminPlatformReportDto>>> Dashboard(CancellationToken ct) =>
         await GetPlatformReport(null, null, ct);

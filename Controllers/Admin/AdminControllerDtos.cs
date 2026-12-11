@@ -50,6 +50,14 @@ public sealed record UpdateAdminCourseStatusRequest(
     [Required] CourseStatus? Status,
     [MaxLength(2048)] string? Reason = null);
 
+public sealed record UpdateAdminModuleStatusRequest(
+    [Required] ModuleStatus? Status,
+    [MaxLength(2048)] string? Reason = null);
+
+public sealed record UpdateAdminLessonStatusRequest(
+    [Required] LessonStatus? Status,
+    [MaxLength(2048)] string? Reason = null);
+
 public sealed record AdminCountDto(string Name, int Count);
 
 public sealed record AdminActivityDto(
