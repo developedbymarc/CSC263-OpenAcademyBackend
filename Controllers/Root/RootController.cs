@@ -48,7 +48,7 @@ public class RootController : ControllerBase
 
     // local constants
     private const string ControllerName = "Root";
-    private const string ResetPasswordPath = "reset-password";
+    private const string ResetPasswordPath = "auth/reset-passw";
 
     public RootController(
         ApplicationDbContext dbContext,

@@ -98,6 +98,50 @@ public sealed class CourseProgressController(
                 "Complete all published course lessons before requesting a certificate.",
                 "COURSE_NOT_COMPLETED"));
 
+        var publishedQuizzes = await dbContext.Quizzes.AsNoTracking()
+            .Where(quiz => quiz.CourseId == courseId
+                && quiz.Status == QuizStatus.Published
+                && quiz.Module.Status == ModuleStatus.Published)
+            .Select(quiz => new
+            {
+                quiz.Id,
+                quiz.PassingPercentage,
+                QuestionCount = quiz.Questions.Count()
+            })
+            .ToListAsync(ct);
+        if (publishedQuizzes.Count > 0)
+        {
+            var quizIds = publishedQuizzes.Select(quiz => quiz.Id).ToArray();
+            var attempts = await dbContext.QuizAttempts.AsNoTracking()
+                .Where(attempt => attempt.StudentId == studentId
+                    && quizIds.Contains(attempt.QuizId))
+                .Select(attempt => new
+                {
+                    attempt.QuizId,
+                    attempt.Passed,
+                    attempt.Percentage,
+                    attempt.TotalQuestions,
+                    AnswerCount = attempt.Answers.Count()
+                })
+                .ToListAsync(ct);
+            var quizzesById = publishedQuizzes.ToDictionary(quiz => quiz.Id);
+            var passedQuizIds = attempts
+                .Where(attempt =>
+                    quizzesById.TryGetValue(attempt.QuizId, out var quiz)
+                    && quiz.QuestionCount > 0
+                    && attempt.Passed
+                    && attempt.Percentage >= quiz.PassingPercentage
+                    && attempt.TotalQuestions == quiz.QuestionCount
+                    && attempt.AnswerCount == quiz.QuestionCount)
+                .Select(attempt => attempt.QuizId)
+                .ToHashSet();
+
+            if (publishedQuizzes.Any(quiz => !passedQuizIds.Contains(quiz.Id)))
+                return Conflict(ApiResponse.Failed(
+                    "Pass every published course quiz before requesting a certificate.",
+                    "COURSE_QUIZZES_NOT_COMPLETED"));
+        }
+
         var studentName = await dbContext.Users.AsNoTracking()
             .Where(user => user.Id == studentId)
             .Select(user => user.FirstName + " " + user.LastName)

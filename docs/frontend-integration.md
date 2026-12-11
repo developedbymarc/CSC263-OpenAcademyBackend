@@ -125,7 +125,7 @@ Image and video upload accept limits/format validation in the media service; sho
 |---|---|---|
 | `POST /Courses/{courseId}/Modules/{moduleId}/Lessons/{lessonId}/completion` | Enrolled Student | Idempotently records completion; returns lesson ID and completion timestamp. |
 | `GET /Courses/{courseId}/Progress/Me` | Enrolled Student | Course percentage plus per-module percentages and lesson-level `isCompleted`/`completedAt`. Only published modules/lessons count; an empty course reports 0%. |
-| `GET /Courses/{courseId}/Progress/Certificate` | Enrolled Student | Returns raw `text/html` only after all published lessons are completed and at least one published lesson exists. Use `response.text()` if the generated SDK assumes JSON. |
+| `GET /Courses/{courseId}/Progress/Certificate` | Enrolled Student | Returns raw `text/html` after all published lessons are completed, at least one published lesson exists, and the student has a complete passing attempt for every quiz published in a published module. A passing attempt must meet the quiz's current threshold. Otherwise returns `409` (`COURSE_NOT_COMPLETED` or `COURSE_QUIZZES_NOT_COMPLETED`). Use `response.text()` if the generated SDK assumes JSON. |
 | `GET /Courses/{courseId}/Modules/{moduleId}/Quizzes/{quizId}` | Course reader | Quiz details and answer options, scoped to the route’s course and module. |
 | `POST .../Quizzes/{quizId}/attempts` | Enrolled Student | Submit `{ "answers": [{ "questionId": "...", "optionId": "..." }] }`, with exactly one answer per question. Returns saved score, percentage, pass/fail, and per-answer correctness. |
 | `GET .../Quizzes/{quizId}/attempts/me` | Enrolled Student | Current student’s attempt history for that quiz. |
@@ -178,7 +178,7 @@ Expect `409` for invalid/concurrent report transitions. Automatic text matches c
 3. Load modules, then lessons for each module. Render that module’s quiz summaries after its lessons. Fetch quiz details only when opening a quiz.
 4. After a lesson is finished, post its completion. Refresh `GET /Courses/{courseId}/Progress/Me` to update lesson, module, and course progress.
 5. Submit quiz answers and display the returned score, percentage, pass/fail, and per-answer feedback. Quiz attempts do not count toward the course completion percentage.
-6. Once every published lesson is complete, request the certificate and treat the response body as printable/renderable HTML.
+6. Once every published lesson is complete and every published quiz has a passing attempt, request the certificate and treat the response body as printable/renderable HTML.
 
 ### Instructor
 
