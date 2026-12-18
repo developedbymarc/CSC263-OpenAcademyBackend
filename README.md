@@ -43,7 +43,13 @@ OpenAcademy is the ASP.NET Core backend for an online learning platform. It prov
 
 `dotnet run -- migrate` applies the checked-in EF Core migrations and exits. If `Database__MigratorConnectionString` is configured, migrations use that connection; normal application requests use `Database__ConnectionString`.
 
-The API seeds its application roles at startup. To create the initial Root account, run `dotnet run -- bootstrap-root` from an interactive terminal and follow the prompts. Root is a bootstrap/administrative identity and is distinct from the Admin role used by admin endpoints.
+The API seeds its application roles at startup, but it does **not** create a Root account automatically. On first setup, you must create the bootstrap Root account from an interactive terminal:
+
+```sh
+dotnet run -- bootstrap-root
+```
+
+Follow the prompts to set the account email, username, and password. Root is a bootstrap identity and is distinct from the Admin role used by admin endpoints.
 
 In Development, OpenAPI JSON is available at `/openapi/v1.json` and the Scalar UI at `/scalar/v1`. These docs are not mapped by the application outside the Development environment.
 
